@@ -1,0 +1,1262 @@
+/* Twin Suns Table — a sandbox game table for Star Wars: Unlimited, Twin Suns format.
+   Plain script. Sections: utils, data, platform, decks, store, game engine, views. */
+{
+'use strict';
+
+// ---------- utils ----------
+const $ = (s, r = document) => r.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rid = (n = 8) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
+const clone = o => o == null ? o : JSON.parse(JSON.stringify(o));
+const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+function merge(t, p) { for (const k in p) { if (isObj(p[k]) && isObj(t[k])) merge(t[k], p[k]); else t[k] = clone(p[k]); } return t; }
+function mergeInto(a, b) { const o = a || {}; return merge(o, b); }
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);[a[i], a[j]] = [a[j], a[i]]; } return a; }
+const norm = s => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[’‘]/g, "'").toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+let toastT;
+function toast(msg, ms = 3500) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, ms); }
+const ls = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } } };
+
+// ---------- card data ----------
+const ASP = { Vigilance: '#2f6fd6', Command: '#2f9e44', Aggression: '#d63b2f', Cunning: '#d9a400', Heroism: '#d8d2c2', Villainy: '#2b2b2b' };
+const ASPI = { vigilance: 'Vigilance', command: 'Command', aggression: 'Aggression', cunning: 'Cunning', heroism: 'Heroism', villainy: 'Villainy' };
+let CARDS = [], BY = {}, BONUS = {}, SAMPLES = [], PRINT = null, IDX = {};
+const TOKENS = {
+  droid: { n: 'Battle Droid', t: 'Token Unit', p: 1, h: 1, ar: ['Ground'], tr: ['Separatist', 'Droid', 'Trooper'] },
+  clone: { n: 'Clone Trooper', t: 'Token Unit', p: 2, h: 2, ar: ['Ground'], tr: ['Republic', 'Clone', 'Trooper'] },
+  spy: { n: 'Spy', t: 'Token Unit', p: 0, h: 2, ar: ['Ground'], tr: ['Official'] },
+  xwing: { n: 'X-Wing', t: 'Token Unit', p: 2, h: 2, ar: ['Space'], tr: ['Rebel', 'Vehicle', 'Fighter'] },
+  tie: { n: 'TIE Fighter', t: 'Token Unit', p: 1, h: 1, ar: ['Space'], tr: ['Imperial', 'Vehicle', 'Fighter'] },
+};
+async function loadJSON(url, onProg) {
+  const r = await fetch(url); if (!r.ok) throw new Error(url + ' ' + r.status);
+  if (!onProg || !r.body) return r.json();
+  const rd = r.body.getReader(); let got = 0; const parts = [];
+  for (; ;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onProg(got); }
+  return JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()));
+}
+async function loadData() {
+  const [cards, samp, art] = await Promise.all([
+    loadJSON('cards.json', n => { const l = $('.loading'); if (l) l.textContent = `Loading the card database… ${Math.round(n / 1024)} KB`; }),
+    loadJSON('samples.json'), loadJSON('art.json').catch(() => null)]);
+  ARTMAP = art; CARDS = cards; for (const c of cards) { BY[c.id] = c; (IDX[norm(c.n) + '|' + norm(c.s)] ||= []).push(c); (IDX[norm(c.n)] ||= []).push(c); }
+  BONUS = samp.bonus || {}; SAMPLES = samp.decks.map(d => ({ ...d, id: 'sample-' + norm(d.name).replace(/ /g, '-'), sample: true }));
+}
+async function loadPrintings() { if (!PRINT) { try { PRINT = await loadJSON('printings.json'); } catch { PRINT = {}; } } return PRINT; }
+const setKey = (s, n) => `${String(s).toUpperCase()}_${String(parseInt(n, 10)).padStart(3, '0')}`;
+function bySetNum(s, n) { const k = setKey(s, n); const p = PRINT && PRINT[k]; if (p && BY[p]) return BY[p]; return CARDS.find(c => setKey(c.set, c.num) === k); }
+
+function icons(t) {
+  return esc(t).replace(/\{cost_(\d+)\}/g, '<span class="ic">$1</span>').replace(/\{exhaust\}/g, '<span class="ic">⟳</span>')
+    .replace(/\{(vigilance|command|aggression|cunning|heroism|villainy)\}/g, (m, a) => `<span class="asp" style="background:${ASP[ASPI[a]]};color:${a === 'heroism' ? '#2a1d12' : '#fff'}">${ASPI[a]}</span>`);
+}
+const plain = t => String(t || '').replace(/\{cost_(\d+)\}/g, '[$1]').replace(/\{exhaust\}/g, '[exhaust]').replace(/\{(\w+)\}/g, '[$1]');
+const ART = () => UI.art !== false;
+let ARTMAP = null; const SEEN = new Set();
+// Card art is packed into sprite sheets (sp/*.webp). artSrc returns a key; imgTag draws that cell.
+function artSrc(c, back) { if (!c || !c.id || !ART() || !ARTMAP) return null; const k = c.id + (back ? 'b' : ''); return ARTMAP.m[k] ? k : null; }
+function imgTag(k) {
+  const [si, cell] = ARTMAP.m[k]; const [f, cols, rows, o] = ARTMAP.s[si];
+  const x = cols > 1 ? (cell % cols) * 100 / (cols - 1) : 0, y = rows > 1 ? Math.floor(cell / cols) * 100 / (rows - 1) : 0;
+  const u = 'sp/' + f, bg = SEEN.has(u) ? `background-image:url(&quot;${esc(u)}&quot;);` : '';
+  return `<i class="spr ${o}" data-k="${esc(k)}" ${bg ? '' : `data-bg="${esc(u)}"`} style="${bg}background-size:${cols * 100}% ${rows * 100}%;background-position:${x}% ${y}%"></i>`;
+}
+// Card art as a background layer, cropped to cover its box (page wallpaper, player boards)
+function artLayer(k, cls = '') { if (!k || !ARTMAP?.m[k]) return ''; return `<div class="wallimg ${cls}" aria-hidden="true">${imgTag(k).replace('class="spr ', 'class="spr crop ')}</div>`; }
+// Leader unit sides (portrait) show the art in their top half; artLayer crops to it.
+const leaderArt = id => ARTMAP?.m[id + 'b'] ? id + 'b' : id;
+function randomWallKey() { if (!ARTMAP) return null; const ks = Object.keys(ARTMAP.m).filter(k => k.endsWith('b')); return ks[Math.floor(Math.random() * ks.length)] || null; }
+function setWall() { const w = $('#wall'); if (!w) return; if (!ART()) { w.innerHTML = ''; UI.wallView = null; return; } if (UI.wallView === VIEW && w.firstChild) return; UI.wallView = VIEW; w.innerHTML = artLayer(randomWallKey()); }
+function zoomAt(e) {
+  const z = $('#zoom'); if (!z) return; const cd = e.target.closest?.('.cd.art'); const sp = cd?.querySelector(':scope > .spr');
+  if (!sp || matchMedia('(hover: none)').matches) { z.hidden = true; z.dataset.k = ''; return; }
+  const k = sp.dataset.k; if (z.dataset.k !== k) { z.dataset.k = k; z.innerHTML = imgTag(k); z.className = ARTMAP.s[ARTMAP.m[k][0]][3] === 'l' ? 'l' : 'p'; }
+  z.hidden = false; const w = z.offsetWidth, h = z.offsetHeight, pad = 18;
+  let x = e.clientX + pad, y = e.clientY - h / 2; if (x + w > innerWidth - 8) x = e.clientX - pad - w; y = Math.max(8, Math.min(innerHeight - h - 8, y));
+  z.style.left = Math.max(8, x) + 'px'; z.style.top = y + 'px';
+}
+document.addEventListener('mousemove', zoomAt, { passive: true });
+document.addEventListener('mouseleave', () => { const z = $('#zoom'); if (z) z.hidden = true; });
+document.addEventListener('pointerdown', () => { const z = $('#zoom'); if (z) z.hidden = true; }, true);
+const artIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { showBg(e.target); artIO.unobserve(e.target); } }, { rootMargin: '300px' }) : null;
+function showBg(el) { const u = el.dataset.bg; if (u) { el.style.backgroundImage = `url("${u}")`; delete el.dataset.bg; SEEN.add(u); } }
+new MutationObserver(() => { for (const el of document.querySelectorAll('.spr[data-bg]')) { if (el.dataset.w) continue; el.dataset.w = 1; artIO ? artIO.observe(el) : showBg(el); } }).observe(document.documentElement, { childList: true, subtree: true });
+function band(as) { const cols = (as || []).map(a => ASP[a] || '#888'); if (!cols.length) return '#8a7a6a'; return cols.length === 1 ? cols[0] : `linear-gradient(${cols.map((c, i) => `${c} ${i * 100 / cols.length}% ${(i + 1) * 100 / cols.length}%`).join(',')})`; }
+
+// ---------- platform ----------
+let DB = null, USER = null, ME = { id: null, name: 'You' }, NAMES = {};
+async function initPlatform() {
+  if (WEB) { ME.id = ls.get('ts-uid', null) || 'u' + rid(12); ls.set('ts-uid', ME.id); ME.name = ls.get('ts-name', ''); setStatus(); return; }
+  const use = window.claude?.use; if (!use) return;
+  try { USER = await use('user'); } catch { }
+  try { DB = await use('db'); } catch { }
+  if (USER) { try { ME.id = await USER.id(); } catch { } try { const me = await USER.me(); if (me?.name) ME.name = me.name; } catch { } }
+  setStatus();
+}
+async function names(ids) {
+  const need = ids.filter(i => i && !(i in NAMES)); if (need.length && USER?.profiles) { try { const ps = await USER.profiles(need); for (const i of need) NAMES[i] = ps?.[i]?.name || ''; } catch { } }
+}
+function setStatus() { if (WEB) { $('#status').textContent = ME.name ? `Playing as ${ME.name}` : ''; return; } $('#status').textContent = DB ? (ME.name ? `Signed in as ${ME.name}` : 'Online') : 'Offline mode: decks save in this browser, multiplayer needs the shared page'; }
+
+// ---------- decks ----------
+const Decks = {
+  list: [], unsub: null,
+  col() { return DB && ME.id ? DB.collection('data/users/' + ME.id) : null; },
+  async init() {
+    const col = this.col();
+    if (!col) { this.list = ls.get('ts-decks', []); return; }
+    await new Promise(res => {
+      const t = setTimeout(res, 10000);
+      this.unsub = col.onSnapshot(s => { this.list = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(d => d.kind === 'deck'); clearTimeout(t); res(); if (VIEW === 'decks' || VIEW === 'play' || VIEW === 'solo') render(); }, () => { this.list = ls.get('ts-decks', []); res(); });
+    });
+  },
+  all() { return [...this.list.sort((a, b) => (b.upd || 0) - (a.upd || 0)), ...SAMPLES]; },
+  get(id) { return this.all().find(d => d.id === id); },
+  async save(d) {
+    d.upd = Date.now(); d.kind = 'deck'; const body = { kind: 'deck', name: d.name, leaders: d.leaders, base: d.base, cards: d.cards, upd: d.upd };
+    const col = this.col();
+    if (col) { try { await col.doc(d.id).set(body); return; } catch (e) { toast('Could not save to your account, saved in this browser instead'); } }
+    const l = ls.get('ts-decks', []); const i = l.findIndex(x => x.id === d.id); if (i >= 0) l[i] = { ...body, id: d.id }; else l.push({ ...body, id: d.id }); ls.set('ts-decks', l); this.list = l;
+  },
+  async del(id) { const col = this.col(); if (col) { try { await col.doc(id).delete(); return; } catch { } } const l = ls.get('ts-decks', []).filter(x => x.id !== id); ls.set('ts-decks', l); this.list = l; },
+};
+function findCard(name, kind) {
+  name = String(name).trim(); if (!name) return null;
+  let m = name.match(/^([A-Za-z]{2,4}\d{0,2})[ _-]?#?(\d{1,3})$/); if (m) return bySetNum(m[1], m[2]);
+  const pick = r => { if (!r || !r.length) return null; let rr = r; if (kind) { const f = r.filter(c => kind === 'Leader' ? c.t === 'Leader' : kind === 'Base' ? c.t === 'Base' : c.t !== 'Leader' && c.t !== 'Base'); if (f.length) rr = f; } return rr[0]; };
+  for (const sep of [' | ', ' - ', ' – ', ', ', ' — ']) { const i = name.indexOf(sep); if (i > 0) { const r = IDX[norm(name.slice(0, i)) + '|' + norm(name.slice(i + sep.length))]; if (r) return pick(r); } }
+  return pick(IDX[norm(name) + '|']) || pick(IDX[norm(name)]);
+}
+async function parseDeck(text) {
+  text = String(text || '').trim(); const out = { name: 'Imported deck', leaders: [], base: null, cards: [], missing: [] };
+  await loadPrintings();
+  if (text.startsWith('{')) {
+    let j; try { j = JSON.parse(text); } catch { out.missing.push('Not valid JSON'); return out; }
+    out.name = j.metadata?.name || j.name || out.name;
+    const id = x => { const s = typeof x === 'string' ? x : x?.id; if (!s) return null; const m = s.match(/^([A-Za-z0-9]+)_(\d+)/); return m ? bySetNum(m[1], m[2]) : findCard(s); };
+    for (const k of ['leader', 'secondleader', 'secondLeader']) if (j[k]) { const c = id(j[k]); if (c) out.leaders.push(c.id); else out.missing.push(j[k].id || k); }
+    if (Array.isArray(j.leaders)) for (const l of j.leaders) { const c = id(l); if (c) out.leaders.push(c.id); }
+    if (j.base) { const c = id(j.base); if (c) out.base = c.id; else out.missing.push(j.base.id || 'base'); }
+    for (const e of j.deck || []) { const c = id(e); if (!c) { out.missing.push(e.id); continue; } for (let i = 0; i < (e.count || 1); i++) out.cards.push(c.id); }
+    return out;
+  }
+  let sec = null;
+  for (let raw of text.split(/\r?\n/)) {
+    let line = raw.trim(); if (!line || line.startsWith('//') || line.startsWith('#')) continue;
+    const h = line.toLowerCase().replace(/[:\s]*(\(\d+\))?$/, '');
+    if (/^(leaders?|base|bases|deck|main ?deck|units?|events?|upgrades?|sideboard|maybeboard)$/.test(h)) { sec = h.startsWith('leader') ? 'L' : h.startsWith('base') ? 'B' : /side|maybe/.test(h) ? 'S' : 'M'; continue; }
+    if (sec === 'S') continue;
+    let n = 1; const m = line.match(/^(\d+)\s*x?\s*[|\s]\s*(.+)$/i); if (m) { n = +m[1]; line = m[2].trim(); }
+    line = line.replace(/\s*\|\s*/g, ' | ').replace(/^\|\s*/, '');
+    const c = findCard(line, sec === 'L' ? 'Leader' : sec === 'B' ? 'Base' : null);
+    if (!c) { out.missing.push(raw.trim()); continue; }
+    if (c.t === 'Leader') out.leaders.push(c.id); else if (c.t === 'Base') out.base = c.id; else for (let i = 0; i < n; i++) out.cards.push(c.id);
+  }
+  return out;
+}
+function deckAspects(d) { const a = []; for (const id of [...(d.leaders || []), d.base]) for (const x of (BY[id]?.as || [])) a.push(x); return a; }
+function validate(d) {
+  const e = [], w = [], L = (d.leaders || []).map(i => BY[i]).filter(Boolean), B = BY[d.base];
+  if (L.length !== 2) e.push(`Needs exactly 2 leaders (has ${L.length}).`);
+  else { if (L[0].id === L[1].id) e.push('The two leaders can’t be copies of each other.'); const a = L.map(l => l.as || []); if ((a[0].includes('Heroism') && a[1].includes('Villainy')) || (a[0].includes('Villainy') && a[1].includes('Heroism'))) e.push('Leaders can’t mix Heroism and Villainy.'); }
+  if (!B) e.push('Needs exactly 1 base.');
+  let min = 80; const m = (B?.tx || '').match(/minimum deck size is (increased|decreased) by (\d+)/i); if (m) min += (m[1].toLowerCase() === 'increased' ? 1 : -1) * +m[2];
+  const n = (d.cards || []).length; if (n < min) e.push(`Needs at least ${min} cards in the deck (has ${n}).`);
+  const seen = {}, dup = []; for (const id of d.cards || []) { if (seen[id]) dup.push(BY[id]?.n); seen[id] = 1; }
+  if (dup.length) e.push('Singleton: more than one copy of ' + [...new Set(dup)].join(', ') + '.');
+  const bad = (d.cards || []).filter(id => BY[id] && (BY[id].t === 'Leader' || BY[id].t === 'Base')); if (bad.length) e.push('Leaders and bases can’t be in the main deck.');
+  const pool = new Set(deckAspects(d)); const off = (d.cards || []).filter(id => (BY[id]?.as || []).some(a => !pool.has(a))).length;
+  if (off) w.push(`${off} cards have an aspect your leaders and base don’t cover, so they cost 2 more per missing icon.`);
+  return { e, w, min, n };
+}
+function deckText(d) {
+  const L = (d.leaders || []).map(i => BY[i]), B = BY[d.base]; const nm = c => c.n + (c.s ? ' | ' + c.s : '');
+  const by = {}; for (const id of d.cards || []) { by[id] = (by[id] || 0) + 1; }
+  return ['Leaders', ...L.filter(Boolean).map(c => '1 | ' + nm(c)), '', 'Base', B ? '1 | ' + nm(B) : '', '', 'Deck', ...Object.entries(by).map(([id, n]) => `${n} | ${nm(BY[id])}`)].join('\n');
+}
+
+// ---------- store (local or shared db) ----------
+class LocalStore {
+  constructor() { this.docs = {}; this.subs = {}; this.hist = []; }
+  watch(p, cb) { (this.subs[p] ||= []).push(cb); if (this.docs[p]) cb(this.docs[p]); return () => { this.subs[p] = this.subs[p].filter(f => f !== cb); }; }
+  emit(p) { for (const f of this.subs[p] || []) f(this.docs[p]); }
+  async put(p, o) { this.docs[p] = clone(o); this.emit(p); }
+  patch(p, o) { this.docs[p] = merge(this.docs[p] || {}, o); this.emit(p); }
+  snap() { this.hist.push(JSON.stringify(this.docs)); if (this.hist.length > 60) this.hist.shift(); }
+  undo() { const s = this.hist.pop(); if (!s) return false; this.docs = JSON.parse(s); for (const p in this.docs) this.emit(p); return true; }
+}
+class DbStore {
+  constructor() { this.docs = {}; this.q = {}; this.subs = {}; }
+  watch(p, cb) {
+    this.subs[p] = cb;
+    const un = DB.doc(p).onSnapshot(s => {
+      if (!s.exists) return; const d = clone(s.data()); const q = this.q[p];
+      if (q) { if (q.fly) merge(d, q.fly); if (q.pend) merge(d, q.pend); }
+      this.docs[p] = d; cb(d);
+    }, e => toast('Lost connection to the table (' + (e?.code || 'error') + '). Reopen the page to reconnect.', 8000));
+    return un;
+  }
+  async put(p, o) { this.docs[p] = clone(o); await DB.doc(p).set(o); }
+  patch(p, o) {
+    this.docs[p] = merge(this.docs[p] || {}, o); this.subs[p]?.(this.docs[p]);
+    const q = this.q[p] ||= {}; q.pend = mergeInto(q.pend, o); if (!q.busy) this.flush(p);
+  }
+  async flush(p) {
+    const q = this.q[p]; q.busy = true;
+    while (q.pend) { q.fly = q.pend; q.pend = null; try { await DB.doc(p).update(q.fly); } catch (e) { if (e?.code === 'unavailable') { await new Promise(r => setTimeout(r, 600 + Math.random() * 600)); q.pend = mergeInto(q.fly, q.pend || {}); } else toast('A change didn’t save: ' + (e?.message || e?.code || 'error')); } q.fly = null; }
+    q.busy = false;
+  }
+  snap() { } undo() { return false; }
+}
+
+// ---------- standalone website: peer-to-peer tables + voice ----------
+// Used only when the page runs outside claude.ai (no window.claude). The host's browser keeps the
+// table; guests connect to it directly over WebRTC (PeerJS for the handshake). Voice is a mesh of
+// WebRTC audio calls between the players at a table.
+const WEB = !window.claude?.use;
+const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }, ...(window.TS_TURN || [])] };
+const PEER_OPTS = (() => { const q = new URLSearchParams(location.search); const h = q.get('peerhost'); return h ? { host: h, port: +(q.get('peerport') || 9000), path: '/', secure: false, config: ICE } : { config: ICE, debug: 1 }; })();
+let PEERJS = null;
+function loadPeer() {
+  if (window.Peer) return Promise.resolve(); if (PEERJS) return PEERJS;
+  return PEERJS = new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'peerjs.min.js'; s.onload = res; s.onerror = () => { PEERJS = null; rej(new Error('Could not load the connection library')); }; document.head.appendChild(s); });
+}
+const tableCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[b % 31]).join('');
+const peerIdFor = code => 'twinsuns-table-' + code.toLowerCase();
+const joinLink = code => location.href.split('#')[0] + '#join-' + code;
+
+class NetStore {
+  constructor() { this.docs = {}; this.subs = {}; }
+  watch(p, cb) { (this.subs[p] ||= []).push(cb); if (this.docs[p]) cb(this.docs[p]); return () => { this.subs[p] = (this.subs[p] || []).filter(f => f !== cb); }; }
+  emit(p) { for (const f of this.subs[p] || []) f(this.docs[p]); }
+  apply(m) { if (m.t === 'put') this.docs[m.p] = clone(m.o); else this.docs[m.p] = merge(this.docs[m.p] || {}, m.o); this.emit(m.p); }
+  async put(p, o) { const m = { t: 'put', p, o }; this.apply(m); NET.send(m); }
+  patch(p, o) { const m = { t: 'patch', p, o }; this.apply(m); NET.send(m); }
+  snap() { } undo() { return false; }
+}
+const NET = {
+  peer: null, host: false, code: null, conns: new Map(), hostConn: null, store: null,
+  send(m) { if (this.host) this.broadcast(m); else if (this.hostConn?.open) this.hostConn.send(m); },
+  broadcast(m, except) { for (const c of this.conns.values()) if (c.open && c !== except) c.send(m); },
+  async newPeer(id) {
+    await loadPeer();
+    return new Promise((res, rej) => {
+      const p = id ? new Peer(id, PEER_OPTS) : new Peer(PEER_OPTS); let done = false;
+      p.on('open', () => { done = true; res(p); });
+      p.on('error', e => { if (!done) { done = true; rej(e); } else netError(e); });
+      p.on('call', c => VOICE.incoming(c));
+      p.on('disconnected', () => { if (!p.destroyed) setTimeout(() => { try { p.reconnect(); } catch { } }, 1500); });
+      setTimeout(() => { if (!done) { done = true; rej(new Error('timeout')); } }, 15000);
+    });
+  },
+  close() { VOICE.leave(true); try { this.peer?.destroy(); } catch { } this.peer = null; this.conns.clear(); this.hostConn = null; this.host = false; this.code = null; this.store = null; },
+};
+function netError(e) { const t = e?.type || ''; toast(t === 'peer-unavailable' ? 'That table isn’t open. Check the code, or ask the host to keep their tab open.' : t === 'unavailable-id' ? 'That table code is taken. Try again.' : t === 'network' || t === 'server-error' || e?.message === 'timeout' ? 'Couldn’t reach the connection server. Check your internet and try again.' : 'Connection problem: ' + (e?.message || t), 7000); }
+
+async function netCreate(name, max, deckId) {
+  const d = Decks.get(deckId); if (!d) return toast('Pick a deck first');
+  if (!ME.name) return toast('Enter your name first');
+  NET.close(); const code = tableCode();
+  try { NET.peer = await NET.newPeer(peerIdFor(code)); } catch (e) { return netError(e); }
+  NET.host = true; NET.code = code; const st = NET.store = new NetStore();
+  NET.peer.on('connection', conn => {
+    conn.on('open', () => NET.conns.set(conn.peer, conn));
+    conn.on('data', m => hostReceive(conn, m));
+    conn.on('close', () => { NET.conns.delete(conn.peer); const s = SEATS.find(x => GAME?.meta?.seats?.[x]?.pid === conn.peer); if (s && GAME) { log(`${seatName(s)} lost connection. They can rejoin with the same link.`); } VOICE.drop(conn.peer); });
+  });
+  const gid = code; const meta = { name: name || 'Twin Suns table', host: ME.id, max, status: 'lobby', created: Date.now(), seats: { s0: { uid: ME.id, name: ME.name, pid: NET.peer.id } }, phase: 'lobby', round: 0, cnt: { initiative: null, blast: null, plan: null } };
+  st.docs[P.seat(gid, 's0')] = seatDocFromDeck('s0', d); st.docs[P.log(gid)] = { e: {} }; st.docs[P.meta(gid)] = meta; st.docs[P.voice(gid)] = { m: {} };
+  GAME_RETURN = 'play'; await openGame(gid, st, true);
+  try { history.replaceState(null, '', '#join-' + code); } catch { }
+  modal(`<h3>Your table is open</h3><p>Send this link to your friends. They open it, pick a deck (or import one from SWUDB) and join.</p><p><code style="font-size:15px">${esc(joinLink(code))}</code></p><p class="muted">Table code: <b>${esc(code)}</b>. Keep this tab open: your browser hosts the game.</p><div class="row"><button class="pri" data-act="copylink">Copy link</button></div>`);
+}
+function hostReceive(conn, m) {
+  if (!m || typeof m !== 'object' || !GAME) return;
+  const st = NET.store, gid = GAME.id;
+  if (m.t === 'hello') {
+    const uid = String(m.uid || '').slice(0, 40), name = String(m.name || 'Player').slice(0, 30); conn.uid = uid;
+    conn.send({ t: 'full', docs: st.docs, gid });
+    const meta = st.docs[P.meta(gid)]; const at = SEATS.find(s => meta.seats?.[s]?.uid === uid);
+    if (at) { st.patch(P.meta(gid), { seats: { [at]: { pid: conn.peer, name } } }); log(`${name} reconnected`); return; }
+    const free = SEATS.slice(0, meta.max).find(s => !meta.seats?.[s]);
+    if (!free || meta.status !== 'lobby' || !m.deck) { conn.send({ t: 'note', msg: meta.status !== 'lobby' ? 'The game has started, so you’re watching.' : 'The table is full, so you’re watching.' }); return; }
+    const deck = sanitizeDeck(m.deck); if (!deck) { conn.send({ t: 'note', msg: 'Your deck could not be read.' }); return; }
+    st.put(P.seat(gid, free), seatDocFromDeck(free, deck));
+    st.patch(P.meta(gid), { seats: { [free]: { uid, name, pid: conn.peer } } }); log(`${name} joins with ${deck.name}`);
+    return;
+  }
+  if ((m.t === 'patch' || m.t === 'put') && typeof m.p === 'string' && m.p.startsWith('games/' + gid) && m.o && typeof m.o === 'object') { st.apply(m); NET.broadcast(m); }
+}
+function sanitizeDeck(d) {
+  if (!d || !Array.isArray(d.leaders) || !Array.isArray(d.cards)) return null;
+  const ok = id => typeof id === 'string' && BY[id];
+  const out = { name: String(d.name || 'Deck').slice(0, 60), leaders: d.leaders.filter(ok).slice(0, 2), base: ok(d.base) ? d.base : null, cards: d.cards.filter(ok).slice(0, 200) };
+  return out.leaders.length && out.base ? out : null;
+}
+async function netJoin(code, deckId) {
+  code = String(code || '').trim().toUpperCase().replace(/^.*#JOIN-/, '').replace(/[^A-Z0-9]/g, ''); if (!code) return toast('Enter the table code or link');
+  if (!ME.name) return toast('Enter your name first');
+  const d = deckId ? Decks.get(deckId) : null;
+  NET.close(); toast('Connecting to the table…', 15000);
+  try { NET.peer = await NET.newPeer(); } catch (e) { return netError(e); }
+  const conn = NET.peer.connect(peerIdFor(code), { reliable: true }); NET.hostConn = conn; NET.code = code; NET.store = new NetStore();
+  const fail = setTimeout(() => { if (!GAME) { toast('No answer from that table. Check the code, and that the host still has it open.', 8000); NET.close(); } }, 15000);
+  conn.on('open', () => conn.send({ t: 'hello', uid: ME.id, name: ME.name, deck: d ? { name: d.name, leaders: d.leaders, base: d.base, cards: d.cards } : null }));
+  conn.on('data', async m => {
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'full') { clearTimeout(fail); NET.store.docs = clone(m.docs); GAME_RETURN = 'play'; $('#toast').hidden = true; await openGame(String(m.gid), NET.store, true); try { history.replaceState(null, '', '#join-' + code); } catch { } return; }
+    if (m.t === 'note') return toast(m.msg, 6000);
+    if ((m.t === 'patch' || m.t === 'put') && typeof m.p === 'string') NET.store.apply(m);
+  });
+  conn.on('close', () => { if (NET.hostConn === conn) { toast('The host closed the table or lost connection.', 10000); VOICE.leave(true); } });
+  conn.on('error', netError);
+}
+
+// ---------- voice ----------
+const VOICE = {
+  on: false, stream: null, muted: false, calls: new Map(), audio: new Map(), levels: {}, ctx: null, timer: 0, listenOnly: false,
+  doc() { return GAME?.voice?.m || {}; },
+  async join() {
+    if (!NET.peer || !GAME) return toast('Voice works at an online table');
+    if (this.on) return;
+    try { this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); this.listenOnly = false; }
+    catch (e) { this.stream = this.silent(); this.listenOnly = true; toast('No microphone access, so you’re listening only. Allow the mic in your browser to talk.', 7000); }
+    this.on = true; this.muted = false;
+    GAME.store.patch(P.voice(GAME.id), { m: { [NET.peer.id]: { name: ME.name, mute: this.listenOnly, t: Date.now() } } });
+    for (const pid of Object.keys(this.doc())) if (pid !== NET.peer.id && this.doc()[pid]) this.call(pid);
+    this.meter(); schedule();
+  },
+  silent() { const c = this.ac(); const d = c.createMediaStreamDestination(); return d.stream; },
+  ac() { return this.ctx ||= new (window.AudioContext || window.webkitAudioContext)(); },
+  call(pid) { if (this.calls.has(pid) || !this.stream) return; const c = NET.peer.call(pid, this.stream); if (c) this.wire(c); },
+  incoming(c) { if (!this.on || !this.stream) { try { c.close(); } catch { } return; } const old = this.calls.get(c.peer); if (old) try { old.close(); } catch { } c.answer(this.stream); this.wire(c); },
+  wire(c) {
+    this.calls.set(c.peer, c);
+    c.on('stream', s => { let a = this.audio.get(c.peer); if (!a) { a = new Audio(); a.autoplay = true; this.audio.set(c.peer, a); } a.srcObject = s; a.play().catch(() => toast('Click anywhere to hear voice chat')); this.analyse(c.peer, s); });
+    c.on('close', () => this.drop(c.peer)); c.on('error', () => this.drop(c.peer));
+  },
+  drop(pid) { const c = this.calls.get(pid); this.calls.delete(pid); try { c?.close(); } catch { } const a = this.audio.get(pid); if (a) { a.srcObject = null; this.audio.delete(pid); } delete this.levels[pid]; if (NET.host && GAME && this.doc()[pid] && !NET.conns.has(pid) && pid !== NET.peer?.id) GAME.store.patch(P.voice(GAME.id), { m: { [pid]: null } }); },
+  toggleMute() { if (!this.on || this.listenOnly) return; this.muted = !this.muted; for (const t of this.stream.getAudioTracks()) t.enabled = !this.muted; GAME.store.patch(P.voice(GAME.id), { m: { [NET.peer.id]: { mute: this.muted } } }); schedule(); },
+  leave(quiet) {
+    if (!this.on) return; this.on = false;
+    for (const pid of [...this.calls.keys()]) this.drop(pid);
+    for (const t of this.stream?.getTracks() || []) t.stop(); this.stream = null;
+    if (!quiet && GAME && NET.peer) GAME.store.patch(P.voice(GAME.id), { m: { [NET.peer.id]: null } });
+    clearInterval(this.timer); this.timer = 0; schedule();
+  },
+  analysers: {},
+  analyse(pid, s) { try { const c = this.ac(); const src = c.createMediaStreamSource(s); const an = c.createAnalyser(); an.fftSize = 256; src.connect(an); this.analysers[pid] = an; } catch { } },
+  meter() {
+    if (this.timer) return; const buf = new Uint8Array(128);
+    let mine = null; try { if (!this.listenOnly) { const an = this.ac().createAnalyser(); an.fftSize = 256; this.ac().createMediaStreamSource(this.stream).connect(an); mine = an; } } catch { }
+    this.timer = setInterval(() => {
+      const lv = (an) => { an.getByteTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v - 128)); return m; };
+      for (const [pid, an] of Object.entries(this.analysers)) document.querySelectorAll(`[data-vp="${CSS.escape(pid)}"]`).forEach(e => e.classList.toggle('talk', lv(an) > 12));
+      if (mine && NET.peer) document.querySelectorAll(`[data-vp="${CSS.escape(NET.peer.id)}"]`).forEach(e => e.classList.toggle('talk', !this.muted && lv(mine) > 12));
+    }, 150);
+  },
+  // keep calls in step with who is in voice (people who join later call us; we call nobody twice)
+  sync() { if (!this.on || !NET.peer) return; const m = this.doc(); for (const pid of [...this.calls.keys()]) if (!m[pid]) this.drop(pid); },
+};
+function voiceHTML() {
+  if (!WEB || !NET.peer || !GAME) return '';
+  const m = VOICE.doc(); const ids = Object.keys(m).filter(k => m[k]);
+  return `<div class="voice"><div class="row" style="align-items:center"><b>Voice chat</b><span class="muted">${ids.length ? ids.length + ' in voice' : 'nobody in voice yet'}</span><span style="flex:1"></span>
+  ${VOICE.on ? `${VOICE.listenOnly ? '<span class="pill">Listening only</span>' : `<button data-act="vmute">${VOICE.muted ? '🔇 Unmute' : '🎙 Mute'}</button>`}<button data-act="vleave">Leave voice</button>` : '<button class="pri" data-act="vjoin">🎙 Join voice</button>'}</div>
+  ${ids.length ? `<div class="vlist">${ids.map(pid => `<span class="vp" data-vp="${esc(pid)}">${esc(m[pid].name || 'Player')}${m[pid].mute ? ' 🔇' : ''}${pid === NET.peer.id ? ' (you)' : ''}</span>`).join('')}</div>` : ''}</div>`;
+}
+
+// ---------- game engine ----------
+const SEATS = ['s0', 's1', 's2', 's3'];
+const SEATCOL = { s0: '#ff6b3d', s1: '#3a7bd5', s2: '#3aa15a', s3: '#c79a1a' };
+let GAME = null; // {id, store, local, meta, seats:{}, log, view(seat I act as), unsubs}
+const P = { meta: g => `games/${g}`, seat: (g, s) => `games/${g}/seats/${s}`, log: g => `games/${g}/x/log`, voice: g => `games/${g}/x/voice` };
+
+function seatName(sid) {
+  const m = GAME?.meta?.seats?.[sid]; if (!m) return sid;
+  if (m.label) return m.label; if (m.uid === ME.id) return ME.name || 'You'; if (m.name) return m.name;
+  return NAMES[m.uid] || 'Player ' + (SEATS.indexOf(sid) + 1);
+}
+function def(inst) {
+  if (!inst) return {};
+  if (inst.tok) return { ...TOKENS[inst.tok] || {}, ...(inst.cu || {}) };
+  const c = BY[inst.c] || { n: 'Unknown card', t: '' };
+  if (c.t === 'Leader' && inst.side === 'U' && c.b) return { ...c, ...c.b, s: c.b.s || c.s, t: 'Leader Unit', as: c.as, front: c };
+  return c;
+}
+function allCards() { const out = []; for (const sid in GAME.seats) for (const [iid, x] of Object.entries(GAME.seats[sid].cards || {})) out.push({ iid, sid, x }); return out; }
+function inst(iid) { const sid = iid.split('-')[0]; return GAME.seats[sid]?.cards?.[iid]; }
+function attachedTo(iid) { return allCards().filter(o => o.x.z === 'up' && o.x.at === iid); }
+function capturedBy(iid) { return allCards().filter(o => o.x.z === 'captured' && o.x.at === iid); }
+function stats(iid) {
+  const x = inst(iid), d = def(x); let p = (d.p || 0) + (x.xp || 0) + (x.mp || 0), h = (d.h || 0) + (x.xp || 0) + (x.mh || 0);
+  for (const u of attachedTo(iid)) { p += u.x.mp || 0; h += u.x.mh || 0; }
+  return { p, h, rem: h - (x.d || 0) };
+}
+function ctrlOf(o) { return o.x.ctrl || o.sid; }
+function seatAspects(sid) { const s = GAME.seats[sid]; return [...(s.leaders || []), s.base].flatMap(id => BY[id]?.as || []); }
+function penalty(sid, c) { const pool = new Set(seatAspects(sid)); return (c.as || []).filter(a => !pool.has(a)).length * 2; }
+function readyRes(sid) { return Object.entries(GAME.seats[sid].cards).filter(([, x]) => x.z === 'resource' && !x.ex).map(([i]) => i); }
+function resCount(sid) { const r = Object.values(GAME.seats[sid].cards).filter(x => x.z === 'resource'); return { all: r.length, ready: r.filter(x => !x.ex).length }; }
+function zoneList(sid, z) { return Object.entries(GAME.seats[sid].cards).filter(([, x]) => x.z === z).sort((a, b) => (a[1].k || 0) - (b[1].k || 0)).map(([i]) => i); }
+
+function sp(sid, patch) { GAME.store.patch(P.seat(GAME.id, sid), patch); }
+function mp(patch) { GAME.store.patch(P.meta(GAME.id), patch); }
+function log(msg, chat) { const k = Date.now().toString(36) + rid(3); GAME.store.patch(P.log(GAME.id), { e: { [k]: [Date.now(), GAME.view, String(msg).slice(0, 400), chat ? 1 : 0] } }); }
+function act(fn) { GAME.store.snap(); fn(); }
+let K = 0; const nk = () => Date.now() * 10 + (K++ % 10);
+
+function cname(iid) { const x = inst(iid); if (!x) return '?'; const d = def(x); return d.n + (d.s ? ', ' + d.s : ''); }
+function setCard(iid, patch) { const sid = iid.split('-')[0]; sp(sid, { cards: { [iid]: patch } }); }
+function reset() { return { d: 0, sh: 0, xp: 0, ex: false, ctrl: null, at: null }; }
+function moveTo(iid, z, opts = {}) {
+  const sid = iid.split('-')[0], s = GAME.seats[sid], x = s.cards[iid]; if (!x) return;
+  const from = x.z, d = def(x);
+  if (x.tok && !['ground', 'space'].includes(z)) { setCard(iid, { z: 'gone' }); detachAll(iid); log(`${d.n} token removed`); return; }
+  const leaving = ['ground', 'space', 'up'].includes(from) && !['ground', 'space', 'up'].includes(z);
+  let patch = { z, k: nk() };
+  if (['hand', 'discard', 'deck', 'resource', 'leader'].includes(z)) Object.assign(patch, reset(), { mp: x.c && BONUS[x.c] && BY[x.c]?.t === 'Upgrade' ? BONUS[x.c][0] : 0, mh: x.c && BONUS[x.c] && BY[x.c]?.t === 'Upgrade' ? BONUS[x.c][1] : 0 });
+  if (z === 'resource') patch.ex = !!opts.ex;
+  if (['ground', 'space'].includes(z)) { patch.at = null; if (opts.ctrl !== undefined) patch.ctrl = opts.ctrl === sid ? null : opts.ctrl; if (opts.ex !== undefined) patch.ex = opts.ex; }
+  if (z === 'up') { patch.at = opts.at; }
+  if (z === 'captured') { Object.assign(patch, reset(), { at: opts.at }); }
+  let deck = s.deck || [];
+  if (from === 'deck' || deck.includes(iid)) deck = deck.filter(i => i !== iid);
+  if (z === 'deck') { if (opts.bottom) deck = [...deck, iid]; else deck = [iid, ...deck]; }
+  sp(sid, { cards: { [iid]: patch }, deck });
+  if (leaving || (from === 'ground' || from === 'space') && z === 'leader') detachAll(iid);
+}
+function detachAll(iid) {
+  for (const u of attachedTo(iid)) moveTo(u.iid, 'discard');
+  for (const c of capturedBy(iid)) { const d = def(c.x); moveTo(c.iid, (d.ar || ['Ground'])[0].toLowerCase(), { ex: true }); log(`${d.n} is rescued`); }
+}
+function defeat(iid) {
+  const x = inst(iid), d = def(x); if (!x) return;
+  if (BY[x.c]?.t === 'Leader') { detachAll(iid); setCard(iid, { z: 'leader', side: 'L', ex: true, d: 0, sh: 0, xp: 0, mp: 0, mh: 0, ctrl: null, k: nk() }); log(`${d.n} (leader) is defeated and flips back`); return; }
+  log(`${d.n} is defeated`); moveTo(iid, 'discard');
+}
+function damage(iid, n, src) {
+  const x = inst(iid); if (!x) return 0; const d = def(x);
+  if (x.z === 'base') { const nd = Math.max(0, (x.d || 0) + n); setCard(iid, { d: nd }); checkElim(iid.split('-')[0], nd); return n; }
+  if (n > 0 && x.sh > 0) { setCard(iid, { sh: x.sh - 1 }); log(`${d.n}’s Shield absorbs ${n}${src ? ' from ' + src : ''}`); return 0; }
+  setCard(iid, { d: Math.max(0, (x.d || 0) + n) }); return n;
+}
+function baseOf(sid) { return zoneList(sid, 'base')[0]; }
+function checkElim(sid, dmg) {
+  const s = GAME.seats[sid], b = BY[s.base]; if (!b || s.elim) return;
+  if (dmg >= b.h) { sp(sid, { elim: true }); mp({ elimPending: true }); if (GAME.meta.active === sid && GAME.meta.phase === 'action') { const nx = nextActive(sid); if (nx) mp({ active: nx }); else setTimeout(endPhase, 0); } log(`💥 ${seatName(sid)} is eliminated! The game ends at the end of this phase.`); toast(`${seatName(sid)} is eliminated. The game ends at the end of this phase. Whoever eliminated them heals 5.`, 7000); }
+}
+function draw(sid, n = 1) {
+  const s = GAME.seats[sid]; const deck = [...(s.deck || [])]; const got = deck.splice(0, n); if (!got.length) { toast('Deck is empty'); return []; }
+  const cards = {}; for (const i of got) cards[i] = { z: 'hand', k: nk() }; sp(sid, { cards, deck }); return got;
+}
+function seatDocFromDeck(sid, d) {
+  const cards = {}; let n = 0; const mk = (c, z, extra = {}) => { const iid = `${sid}-${(n++).toString(36)}`; cards[iid] = { c, z, k: n, ...extra }; return iid; };
+  for (const l of d.leaders) mk(l, 'leader', { side: 'L' });
+  mk(d.base, 'base', { d: 0 });
+  const deck = d.cards.map(c => mk(c, 'deck', BONUS[c] ? { mp: BONUS[c][0], mh: BONUS[c][1] } : {}));
+  return { deckName: d.name, leaders: d.leaders, base: d.base, cards, deck, setup: 0, passed: false, elim: false, regroup: false, force: false, credits: 0, mull: false, tok: 0 };
+}
+function dealOpening(sid) {
+  const s = GAME.seats[sid]; const deck = shuffle([...(s.deck || [])]); const hand = deck.splice(0, 6);
+  const cards = {}; for (const i of hand) cards[i] = { z: 'hand', k: nk() };
+  sp(sid, { deck, cards, setup: 1 });
+}
+function mulligan(sid) {
+  const s = GAME.seats[sid]; const hand = zoneList(sid, 'hand'); const deck = shuffle([...(s.deck || []), ...hand]); const nh = deck.splice(0, 6);
+  const cards = {}; for (const i of hand) cards[i] = { z: 'deck' }; for (const i of nh) cards[i] = { z: 'hand', k: nk() };
+  sp(sid, { deck, cards, mull: true }); log(`${seatName(sid)} mulligans`);
+}
+function order() { return GAME.meta.order || []; }
+function live() { return order().filter(s => !GAME.seats[s]?.elim); }
+function nextActive(from) { const o = order(), i = o.indexOf(from); for (let k = 1; k <= o.length; k++) { const s = o[(i + k) % o.length]; const st = GAME.seats[s]; if (st && !st.elim && !st.passed) return s; } return null; }
+function countersLeft() { const c = GAME.meta.cnt || {}; return ['initiative', 'blast', 'plan'].filter(k => !c[k]); }
+function endTurn(sid) {
+  const nx = nextActive(sid); if (!nx) return endPhase();
+  mp({ active: nx }); log(`${seatName(sid)} ends their action. ${seatName(nx)} is up.`);
+}
+function takeCounter(sid, k) {
+  const c = GAME.meta.cnt || {}; if (c[k]) return;
+  const patch = { cnt: { [k]: sid } }; if (k === 'initiative') patch.init = sid; mp(patch); sp(sid, { passed: true }); GAME.seats[sid].passed = true;
+  if (k === 'blast') { for (const o of live()) if (o !== sid) { const b = baseOf(o); if (b) damage(b, 1); } log(`${seatName(sid)} takes Blast: 1 damage to each opponent’s base`); }
+  else if (k === 'plan') { const got = draw(sid, 1); log(`${seatName(sid)} takes Plan: draws 1, then puts 1 on the bottom`); planModal(sid, got[0]); }
+  else log(`${seatName(sid)} takes the Initiative`);
+  const nx = nextActive(sid); if (!nx) endPhase(); else mp({ active: nx });
+}
+function passFinal(sid) { sp(sid, { passed: true }); GAME.seats[sid].passed = true; log(`${seatName(sid)} passes`); const nx = nextActive(sid); if (!nx) endPhase(); else mp({ active: nx }); }
+function endPhase() {
+  if (GAME.meta.elimPending) return gameOver();
+  mp({ phase: 'regroup', cnt: { initiative: null, blast: null, plan: null }, active: null }); for (const s of order()) sp(s, { regroup: false });
+  log(`— Regroup phase, round ${GAME.meta.round} —`);
+}
+function startRound() {
+  if (GAME.meta.elimPending) return gameOver();
+  const r = (GAME.meta.round || 0) + 1; let a = GAME.meta.init; if (!a || GAME.seats[a]?.elim) a = live()[0];
+  mp({ phase: 'action', round: r, active: a, cnt: { initiative: null, blast: null, plan: null } });
+  for (const s of order()) sp(s, { passed: false, regroup: false }); log(`— Round ${r}, action phase. ${seatName(a)} has the initiative —`);
+}
+function gameOver() {
+  const res = order().map(s => { const b = inst(baseOf(s)); const hp = (BY[GAME.seats[s].base]?.h || 0) - (b?.d || 0); return { s, hp, elim: !!GAME.seats[s].elim }; }).sort((a, b) => b.hp - a.hp);
+  const best = Math.max(...res.filter(r => !r.elim).map(r => r.hp)); mp({ status: 'over', phase: 'over', result: { rows: res, best } });
+  log(`🏁 Game over. Winner: ${res.filter(r => !r.elim && r.hp === best).map(r => seatName(r.s)).join(' and ')} with ${best} base HP.`);
+}
+function regroupDraw(sid) { draw(sid, 2); sp(sid, { rgDraw: GAME.meta.round }); log(`${seatName(sid)} draws 2`); }
+function regroupReady(sid) {
+  const cards = {}; for (const [i, x] of Object.entries(GAME.seats[sid].cards)) if (x.ex) cards[i] = { ex: false };
+  for (const o of allCards()) if (o.x.ctrl === sid && o.x.ex) setCard(o.iid, { ex: false });
+  sp(sid, { cards, regroup: true }); log(`${seatName(sid)} readies everything`);
+}
+function playCard(iid, pay) {
+  const sid = iid.split('-')[0], x = inst(iid), d = def(x); const rr = readyRes(sid).slice(0, pay);
+  if (pay > 0) { const cards = {}; for (const r of rr) cards[r] = { ex: true }; sp(sid, { cards }); }
+  const paid = pay ? ` paying ${pay}` : '';
+  if (d.t === 'Unit') { const ar = (d.ar || ['Ground'])[0].toLowerCase(); moveTo(iid, ar, { ex: true }); setCard(iid, { pr: GAME.meta.round }); log(`${seatName(sid)} plays ${cname(iid)}${paid}`); }
+  else if (d.t === 'Event') { moveTo(iid, 'discard'); log(`${seatName(sid)} plays event ${cname(iid)}${paid}`); }
+  else if (d.t === 'Upgrade') { UI.mode = { kind: 'attach', iid, paid }; toast('Pick a unit (or a base for Fortify) to attach it to'); }
+  if (rr.length < pay) toast(`Only ${rr.length} ready resources, so ${pay - rr.length} weren’t paid`);
+}
+function deployLeader(iid) {
+  const x = inst(iid), c = BY[x.c], sid = iid.split('-')[0]; const ar = (c.b?.ar || c.ar || ['Ground'])[0].toLowerCase();
+  setCard(iid, { side: 'U', z: ar, ex: false, epic: true, k: nk() }); log(`${seatName(sid)} deploys ${c.n}`);
+}
+function attach(up, target) {
+  const tx = inst(target); if (!tx) return; const tsid = target.split('-')[0];
+  if (tx.z === 'base') { moveTo(up, 'up', { at: target }); log(`${cname(up)} is attached to ${seatName(tsid)}’s base`); return; }
+  moveTo(up, 'up', { at: target }); log(`${cname(up)} is attached to ${cname(target)}`);
+}
+function createToken(sid, kind, n = 1, ex = true, cu) {
+  const s = GAME.seats[sid]; let t = s.tok || 0; const cards = {};
+  for (let i = 0; i < n; i++) { const iid = `${sid}-t${(t++).toString(36)}`; const ar = (cu?.ar || TOKENS[kind]?.ar || ['Ground'])[0].toLowerCase(); cards[iid] = { tok: kind, z: ar, ex, k: nk(), d: 0, ...(cu ? { cu } : {}) }; }
+  sp(sid, { cards, tok: t }); log(`${seatName(sid)} creates ${n} ${cu?.n || TOKENS[kind].n} token${n > 1 ? 's' : ''}`);
+}
+function resolveAttack(a, t, ap, dp, ow) {
+  const ax = inst(a), tx = inst(t); const asid = ctrlOf({ sid: a.split('-')[0], x: ax });
+  setCard(a, { ex: true });
+  if (tx.z === 'base') { damage(t, ap); log(`${cname(a)} attacks ${seatName(t.split('-')[0])}’s base for ${ap}`); return; }
+  const before = stats(t).rem, shielded = tx.sh > 0;
+  const dealt = damage(t, ap, cname(a)); let back = dp > 0 ? damage(a, dp, cname(t)) : 0;
+  log(`${cname(a)} attacks ${cname(t)}: deals ${ap}, takes ${dp}`);
+  if (ow && !shielded && ap > before) { const ex = ap - before; const b = baseOf(t.split('-')[0]); if (b) { damage(b, ex); log(`Overwhelm: ${ex} excess damage to ${seatName(t.split('-')[0])}’s base`); } }
+  setTimeout(() => { if (inst(t) && ['ground', 'space'].includes(inst(t).z) && stats(t).rem <= 0) defeat(t); if (inst(a) && ['ground', 'space'].includes(inst(a).z) && stats(a).rem <= 0) defeat(a); }, 50);
+}
+
+// ---------- game session ----------
+async function openGame(gid, local, net) {
+  closeGame(!!net);
+  const store = local || new DbStore();
+  GAME = { id: gid, store, local: !!local && !net, net: !!net, meta: null, seats: {}, log: { e: {} }, view: null, unsubs: [] };
+  UI.sel = null; UI.mode = null;
+  const onMeta = m => {
+    GAME.meta = m; const seated = SEATS.filter(s => m.seats?.[s]);
+    for (const s of seated) if (!GAME.unsubs['s' + s]) { GAME.unsubs['s' + s] = store.watch(P.seat(gid, s), d => { GAME.seats[s] = d; tick(); }); }
+    if (!GAME.view) GAME.view = GAME.local ? seated[0] : seated.find(s => m.seats[s].uid === ME.id) || null;
+    names(seated.map(s => m.seats[s].uid)).then(() => schedule());
+    tick();
+  };
+  GAME.unsubs.push(store.watch(P.meta(gid), onMeta));
+  GAME.unsubs.push(store.watch(P.log(gid), l => { GAME.log = l; schedule(); }));
+  if (net) GAME.unsubs.push(store.watch(P.voice(gid), v => { GAME.voice = v; VOICE.sync(); schedule(); }));
+  VIEW = 'table'; if (!local && !net) { try { history.replaceState(null, '', '#table-' + gid); } catch { } }
+  render();
+}
+function closeGame(keepNet) { if (!keepNet && NET.peer) NET.close(); if (!GAME) return; for (const u of GAME.unsubs) try { u(); } catch { } for (const k in GAME.unsubs) if (k.startsWith('s')) try { GAME.unsubs[k](); } catch { } GAME = null; }
+let schedT = 0; function schedule() { if (schedT) return; schedT = requestAnimationFrame(() => { schedT = 0; if (VIEW === 'table') renderTable(); }); }
+function isHost() { return GAME.local || GAME.meta?.host === ME.id; }
+function mine(sid) { if (!sid) return false; if (GAME.local) return true; const m = GAME.meta.seats[sid]; return m && (m.uid === ME.id || (m.bot && isHost())); }
+function tick() {
+  const m = GAME.meta; if (!m) return; const seated = SEATS.filter(s => m.seats?.[s]);
+  if (seated.some(s => !GAME.seats[s])) return schedule();
+  if (m.status === 'playing') {
+    for (const s of seated) if (mine(s) && GAME.seats[s].setup === 0 && !GAME.dealt?.[s]) { (GAME.dealt ||= {})[s] = 1; dealOpening(s); }
+    if (isHost() && m.phase === 'setup' && seated.every(s => GAME.seats[s].setup === 2)) startRound();
+    if (isHost() && m.phase === 'regroup' && live().every(s => GAME.seats[s].regroup)) startRound();
+    if (GAME.local) for (const s of seated) { const st = GAME.seats[s]; if (m.seats[s].bot && m.phase === 'setup' && st.setup === 1) (m.ai ? aiSetup : autoBotSetup)(s); }
+  }
+  schedule(); if (typeof aiTick === 'function') aiTick();
+}
+function autoBotSetup(s) { const h = zoneList(s, 'hand'); const cards = {}; h.slice(0, 2).forEach(i => cards[i] = { z: 'resource', ex: false, k: nk() }); sp(s, { cards, setup: 2 }); }
+
+// lobby / multiplayer
+async function createTable(name, max, deckId) {
+  if (!DB || !ME.id) return toast('Multiplayer needs the shared page and a signed-in account');
+  const d = Decks.get(deckId); if (!d) return toast('Pick a deck first');
+  const gid = rid(10); const meta = { name: name || 'Twin Suns table', host: ME.id, max, status: 'lobby', created: Date.now(), seats: { s0: { uid: ME.id } }, phase: 'lobby', round: 0, cnt: { initiative: null, blast: null, plan: null } };
+  await DB.doc(P.seat(gid, 's0')).set(seatDocFromDeck('s0', d));
+  await DB.doc(P.log(gid)).set({ e: {} });
+  await DB.doc(P.meta(gid)).set(meta);
+  openGame(gid);
+}
+async function joinTable(gid, deckId) {
+  const d = Decks.get(deckId); if (!d) return toast('Pick a deck first');
+  const ref = DB.doc(P.meta(gid)); const lease = await ref.acquire({ holder: ME.id, ttlMs: 4000 }); if (!lease.acquired) return toast('Someone else is joining, try again in a moment');
+  const m = (await ref.get()).data(); if (!m) return toast('That table is gone');
+  if (Object.values(m.seats || {}).some(x => x?.uid === ME.id)) return openGame(gid);
+  const free = SEATS.slice(0, m.max).find(s => !m.seats?.[s]); if (!free || m.status !== 'lobby') return toast('That table is full or already started');
+  await DB.doc(P.seat(gid, free)).set(seatDocFromDeck(free, d));
+  await ref.update({ seats: { [free]: { uid: ME.id } } });
+  openGame(gid);
+}
+async function changeDeck(deckId) { const d = Decks.get(deckId); const s = GAME.view; if (!d || !s) return; await GAME.store.put(P.seat(GAME.id, s), seatDocFromDeck(s, d)); log(`${seatName(s)} switches to ${d.name}`); }
+function startGame() {
+  const seated = SEATS.filter(s => GAME.meta.seats[s]); if (seated.length < 1) return;
+  const init = seated[Math.floor(Math.random() * seated.length)];
+  mp({ status: 'playing', phase: 'setup', order: seated, init, active: init, round: 0, cnt: { initiative: null, blast: null, plan: null }, elimPending: false });
+  log(`Game starts. ${seatName(init)} has the initiative. Everyone draws 6, may mulligan once, then resources 2.`);
+}
+async function leaveTable() {
+  const m = GAME.meta, s = GAME.view;
+  if (GAME.net) { if (!NET.host && m.status === 'lobby' && s) GAME.store.patch(P.meta(GAME.id), { seats: { [s]: null } }); await new Promise(r => setTimeout(r, 150)); closeGame(); VIEW = 'play'; try { history.replaceState(null, '', '#play'); } catch { } render(); return; } if (!GAME.local && m.status === 'lobby' && s && m.seats[s]?.uid === ME.id) { if (m.host === ME.id) await DB.doc(P.meta(GAME.id)).update({ status: 'closed' }); else await DB.doc(P.meta(GAME.id)).update({ seats: { [s]: null } }); }
+  closeGame(); VIEW = GAME_RETURN || 'play'; try { history.replaceState(null, '', '#' + VIEW); } catch { } render();
+}
+let GAME_RETURN = 'play';
+async function startSolo(deckId, dummies, ai) {
+  const d = Decks.get(deckId); if (!d) return toast('Pick a deck');
+  const st = new LocalStore(); const gid = 'solo'; const seats = { s0: { uid: ME.id || 'me', label: ME.id && ME.name && ME.name !== 'You' ? ME.name : 'Player 1' } };
+  await st.put(P.seat(gid, 's0'), seatDocFromDeck('s0', d));
+  dummies.forEach((dd, i) => { const s = SEATS[i + 1]; const dk = Decks.get(dd); seats[s] = { bot: true, label: `Dummy ${i + 1}` }; st.docs[P.seat(gid, s)] = seatDocFromDeck(s, dk); });
+  st.docs[P.log(gid)] = { e: {} };
+  st.docs[P.meta(gid)] = { name: 'Playtest', host: 'me', max: 1 + dummies.length, status: 'lobby', seats, phase: 'lobby', round: 0, cnt: {}, ai: dummies.length && ai !== 'off' ? ai : null };
+  AI.paused = false;
+  GAME_RETURN = 'solo'; await openGame(gid, st); startGame(); st.hist = [];
+}
+
+// Twin Suns Table: AI pilot for dummy seats in the Playtester.
+// Like Force Table's bot it is a heuristic, one-move-ahead player: on each action it lists every legal
+// move (play a card, attack, deploy its leader, claim a counter, pass), scores the board result, and
+// takes the best. It doesn't plan ahead. Card text is only partly automated: keywords and common
+// "deal / draw / heal / defeat" effects are applied, and other text is left in the log for you.
+const AI = { timer: 0, busy: false, paused: false };
+const AI_LEVELS = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
+const aiLevel = () => GAME?.meta?.ai || null;
+const isBot = s => !!GAME?.meta?.seats?.[s]?.bot;
+const inPlay = x => x && (x.z === 'ground' || x.z === 'space');
+const kwOf = d => d.kw || [];
+const hasKw = (d, k) => kwOf(d).includes(k);
+const kwNum = (d, k) => { const m = (d.tx || '').match(new RegExp(k + ' (\\d+)')); return m ? +m[1] : (hasKw(d, k) ? 1 : 0); };
+const unitsOf = sid => allCards().filter(o => inPlay(o.x) && ctrlOf(o) === sid);
+const opps = sid => live().filter(o => o !== sid);
+const baseRem = sid => { const b = inst(baseOf(sid)); return (BY[GAME.seats[sid].base]?.h || 30) - (b?.d || 0); };
+const baseMax = sid => BY[GAME.seats[sid].base]?.h || 30;
+const hiddenNow = x => hasKw(def(x), 'Hidden') && x.pr === GAME.meta.round;
+
+function unitVal(iid) {
+  const x = inst(iid), d = def(x), s = stats(iid);
+  let v = s.p + Math.max(0, s.rem) * 0.7 + (x.sh || 0) * 1.5;
+  if (hasKw(d, 'Sentinel')) v += 1; if (hasKw(d, 'Overwhelm')) v += 0.5; if (hasKw(d, 'Saboteur')) v += 0.5;
+  v += kwNum(d, 'Raid') * 0.5 + kwNum(d, 'Restore') * 0.5;
+  if (BY[x.c]?.t === 'Leader') v += 2;
+  return v;
+}
+function cardVal(c) { // value of a card in hand as a unit
+  let v = (c.p || 0) + (c.h || 0) * 0.7; if (hasKw(c, 'Sentinel')) v += 1; if (hasKw(c, 'Shielded')) v += 1.5; if (hasKw(c, 'Overwhelm')) v += 0.5;
+  return v + kwNum(c, 'Raid') * 0.5 + kwNum(c, 'Restore') * 0.5;
+}
+// Twin Suns ends when the first base falls; the highest base left wins. So damage counts most against the
+// strongest rival, and the bot only pushes for an elimination when it would win at that moment.
+function rivalOf(me) { const os = opps(me); const tb = s => (SEATS.indexOf(s) * 7 + SEATS.indexOf(me) * 3) % 5 * 0.01; return os.sort((a, b) => (baseRem(b) + tb(b)) - (baseRem(a) + tb(a)))[0]; }
+function leadingWithout(me, o) { const mine = baseRem(me); return opps(me).filter(x => x !== o).every(x => baseRem(x) < mine); }
+function baseW(o, me) { let w = 1 + (o === rivalOf(me) ? 0.6 : 0); if (leadingWithout(me, o)) w += 1.2 * (1 - baseRem(o) / baseMax(o)); return w; }
+function lethalBonus(o, me, n) { return baseRem(o) <= n ? (leadingWithout(me, o) ? 30 : -8) : 0; }
+function costOf(sid, c) { return (c.c || 0) + penalty(sid, c); }
+
+// ---- text effects we can resolve automatically ----
+const FX = [
+  { k: 'dmgunit', re: /Deal (\d+) damage to an? (?:enemy |ground |space |non-leader )*unit/ },
+  { k: 'dmgbase', re: /Deal (\d+) damage to (a|each enemy|an enemy) base/ },
+  { k: 'defeatn', re: /Defeat an? (?:enemy )?(?:non-leader )?unit with (\d+) or less/ },
+  { k: 'defeat', re: /^Defeat an? (?:enemy )?non-leader unit\.?$/m },
+  { k: 'draw', re: /^Draw (\d+|a) cards?/m },
+  { k: 'heal', re: /Heal (\d+) damage from (?:a|your) base/ },
+];
+function effectOf(text) { for (const f of FX) { const m = (text || '').match(f.re); if (m) return { k: f.k, n: m[1] === 'a' ? 1 : +m[1], each: m[2] === 'each enemy' }; } return null; }
+function whenPlayed(c) { const m = (c.tx || '').match(/When Played:([^\n]*)/); return m ? effectOf(m[1].replace(/^\s*(?:You may )?/, '')) : null; }
+function enemyUnits(sid) { return opps(sid).flatMap(o => unitsOf(o)); }
+// Best target and value for an effect. Returns {v, t} (t = target iid or seat), or null.
+function planFx(sid, fx) {
+  if (!fx) return null;
+  if (fx.k === 'dmgunit') {
+    let best = null; for (const u of enemyUnits(sid)) { if (hiddenNow(u.x)) continue; const s = stats(u.iid); const v = u.x.sh ? 1.5 : fx.n >= s.rem ? unitVal(u.iid) + 2 : fx.n * 0.4; if (!best || v > best.v) best = { v, t: u.iid }; } return best;
+  }
+  if (fx.k === 'dmgbase') { if (fx.each) return { v: opps(sid).reduce((a, o) => a + fx.n * baseW(o, sid), 0), t: 'each' }; let best = null; for (const o of opps(sid)) { const v = fx.n * baseW(o, sid) + lethalBonus(o, sid, fx.n); if (!best || v > best.v) best = { v, t: o }; } return best; }
+  if (fx.k === 'defeatn' || fx.k === 'defeat') {
+    let best = null; for (const u of enemyUnits(sid)) { if (BY[u.x.c]?.t === 'Leader' || u.x.tok && false) continue; if (fx.k === 'defeatn' && stats(u.iid).rem > fx.n) continue; const v = unitVal(u.iid) + 2; if (!best || v > best.v) best = { v, t: u.iid }; } return best;
+  }
+  if (fx.k === 'draw') return { v: fx.n * 1.8, t: sid };
+  if (fx.k === 'heal') { const d = inst(baseOf(sid))?.d || 0; return d ? { v: Math.min(fx.n, d) * (0.6 + (1 - baseRem(sid) / baseMax(sid))), t: sid } : null; }
+  return null;
+}
+function applyFx(sid, fx, plan, src) {
+  if (!fx || !plan) return;
+  if (fx.k === 'dmgunit') { damage(plan.t, fx.n, src); log(`${src} deals ${fx.n} damage to ${cname(plan.t)}`); later(() => { const x = inst(plan.t); if (inPlay(x) && stats(plan.t).rem <= 0) defeat(plan.t); }); }
+  else if (fx.k === 'dmgbase') { for (const o of plan.t === 'each' ? opps(sid) : [plan.t]) { const b = baseOf(o); if (b) damage(b, fx.n); log(`${src} deals ${fx.n} damage to ${seatName(o)}’s base`); } }
+  else if (fx.k === 'defeatn' || fx.k === 'defeat') { log(`${src} defeats ${cname(plan.t)}`); defeat(plan.t); }
+  else if (fx.k === 'draw') { draw(sid, fx.n); log(`${seatName(sid)} draws ${fx.n}`); }
+  else if (fx.k === 'heal') { const b = baseOf(sid); setCard(b, { d: Math.max(0, (inst(b).d || 0) - fx.n) }); log(`${seatName(sid)} heals ${fx.n} from their base`); }
+}
+const later = f => setTimeout(() => { if (GAME) f(); }, 60);
+
+// ---- attacks ----
+function targets(a) {
+  const ax = inst(a), ad = def(ax), out = [];
+  for (const o of opps(ctrlOf({ sid: a.split('-')[0], x: ax }))) {
+    const there = unitsOf(o).filter(u => u.x.z === ax.z && !hiddenNow(u.x));
+    const sent = there.filter(u => hasKw(def(u.x), 'Sentinel'));
+    if (sent.length && !hasKw(ad, 'Saboteur')) { out.push(...sent.map(u => u.iid)); continue; }
+    out.push(...there.map(u => u.iid)); const b = baseOf(o); if (b) out.push(b);
+  }
+  return out;
+}
+function simAttack(a, t) {
+  const ax = inst(a), ad = def(ax), sa = stats(a), tx = inst(t);
+  const ap = Math.max(0, sa.p + kwNum(ad, 'Raid') + (hasKw(ad, 'Grit') ? ax.d || 0 : 0));
+  const restore = kwNum(ad, 'Restore'), me = ctrlOf({ sid: a.split('-')[0], x: ax });
+  const heal = Math.min(restore, inst(baseOf(me))?.d || 0) * 0.6;
+  if (tx.z === 'base') { const o = t.split('-')[0]; return { ap, dp: 0, ow: false, v: ap * baseW(o, me) + heal + lethalBonus(o, me, ap) }; }
+  const td = def(tx), st = stats(t); const sab = hasKw(ad, 'Saboteur');
+  const tsh = sab ? 0 : tx.sh || 0; const dp = Math.max(0, st.p + (hasKw(td, 'Grit') ? tx.d || 0 : 0));
+  const kill = !tsh && ap >= st.rem, die = !(ax.sh > 0) && dp >= sa.rem;
+  let v = tsh ? 1.5 : kill ? unitVal(t) + 2 : Math.min(ap, st.rem) * 0.35;
+  v -= die ? unitVal(a) : (ax.sh > 0 ? 1.5 : Math.min(dp, sa.rem) * 0.3);
+  const ow = hasKw(ad, 'Overwhelm'); if (ow && kill) v += (ap - st.rem) * baseW(t.split('-')[0], me);
+  return { ap, dp, ow, v: v + heal, sab };
+}
+function doAttack(sid, a, t, sim) {
+  const ad = def(inst(a)); if (sim.sab && inst(t).sh) { setCard(t, { sh: 0 }); log(`Saboteur: ${cname(t)} loses its Shields`); }
+  resolveAttack(a, t, sim.ap, sim.dp, sim.ow);
+  const r = kwNum(ad, 'Restore'); if (r) { const b = baseOf(sid); const d = inst(b).d || 0; if (d) { setCard(b, { d: Math.max(0, d - r) }); log(`Restore ${r}: ${seatName(sid)} heals ${Math.min(r, d)}`); } }
+}
+
+// ---- move generation ----
+function moves(sid) {
+  const out = [], s = GAME.seats[sid], ready = readyRes(sid).length, lvl = aiLevel();
+  for (const iid of zoneList(sid, 'hand')) {
+    const x = inst(iid), c = def(x), cost = costOf(sid, c); if (cost > ready) continue;
+    if (c.t === 'Unit') {
+      const fx = whenPlayed(c), fp = planFx(sid, fx);
+      let v = cardVal(c) + cost * 0.6 + (fp ? fp.v : 0);
+      out.push({ kind: 'unit', iid, cost, fx, fp, v, amb: hasKw(c, 'Ambush') });
+    } else if (c.t === 'Upgrade') {
+      const b = BONUS[x.c] || ((c.tx || '').match(/gets \+(\d+)\/\+(\d+)/) || []).slice(1).map(Number); if (!b || !b.length || !(b[0] + b[1])) continue;
+      const mine = unitsOf(sid).filter(u => !u.x.tok || true); if (!mine.length) continue;
+      const tgt = mine.sort((p, q) => (unitVal(q.iid) + (q.x.ex ? 0 : 1)) - (unitVal(p.iid) + (p.x.ex ? 0 : 1)))[0];
+      out.push({ kind: 'upgrade', iid, cost, t: tgt.iid, b, v: (b[0] + b[1] * 0.7) * 1.2 + cost * 0.4 + (tgt.x.ex ? 0 : 0.5) });
+    } else if (c.t === 'Event' && lvl !== 'easy') {
+      const fx = effectOf(c.tx), fp = planFx(sid, fx); if (!fp || fp.v < cost * 0.8) continue;
+      out.push({ kind: 'event', iid, cost, fx, fp, v: fp.v + cost * 0.3 });
+    }
+  }
+  for (const u of unitsOf(sid)) { if (u.x.ex) continue; for (const t of targets(u.iid)) { const sim = simAttack(u.iid, t); out.push({ kind: 'attack', a: u.iid, t, sim, v: sim.v }); } }
+  for (const l of zoneList(sid, 'leader')) {
+    const x = inst(l), c = BY[x.c]; if (!c?.b || x.side === 'U' || x.epic) continue;
+    if (resCount(sid).all >= (c.b.c || 0)) out.push({ kind: 'deploy', iid: l, v: (c.b.p || 0) + (c.b.h || 0) * 0.7 + 4 });
+  }
+  return out;
+}
+function counterMove(sid) {
+  const left = countersLeft(); if (!left.length) return { kind: 'pass', v: 0 };
+  const sc = { initiative: 3 + (GAME.meta.init === sid ? -1 : 0.5), blast: opps(sid).reduce((a, o) => a + baseW(o, sid), 0) * 0.9, plan: 2.2 };
+  const k = left.sort((a, b) => sc[b] - sc[a])[0]; return { kind: 'counter', k, v: sc[k] };
+}
+
+// ---- actions ----
+function aiAct(sid) {
+  const lvl = aiLevel(); let ms = moves(sid);
+  const noise = lvl === 'easy' ? 4 : lvl === 'normal' ? 1 : 0;
+  for (const m of ms) m.s = m.v + Math.random() * noise;
+  ms.sort((a, b) => b.s - a.s);
+  const best = ms[0], floor = lvl === 'easy' ? 3 : 1.5;
+  if (!best || best.s < floor) return aiFinish(sid);
+  const ready = readyRes(sid);
+  const pay = n => { const cards = {}; for (const r of ready.slice(0, n)) cards[r] = { ex: true }; if (n) sp(sid, { cards }); };
+  const nm = cname(best.iid || best.a);
+  if (best.kind === 'unit') {
+    pay(best.cost); const c = def(inst(best.iid)); const ar = (c.ar || ['Ground'])[0].toLowerCase();
+    moveTo(best.iid, ar, { ex: true }); setCard(best.iid, { pr: GAME.meta.round }); log(`${seatName(sid)} plays ${nm} paying ${best.cost}`);
+    if (hasKw(c, 'Shielded')) { setCard(best.iid, { sh: 1 }); log(`${nm} gets a Shield`); }
+    if (best.fp) applyFx(sid, best.fx, planFx(sid, best.fx), nm);
+    if (best.amb) { setCard(best.iid, { ex: false }); const opts = targets(best.iid).filter(t => inst(t).z !== 'base').map(t => ({ t, sim: simAttack(best.iid, t) })).sort((a, b) => b.sim.v - a.sim.v);
+      if (opts[0] && opts[0].sim.v > 0) { log(`Ambush!`); doAttack(sid, best.iid, opts[0].t, opts[0].sim); } else setCard(best.iid, { ex: true }); }
+    else if (/When Played/.test(c.tx || '') && !best.fx) log(`↳ ${nm}: resolve its When Played text by hand if it matters.`);
+  } else if (best.kind === 'upgrade') {
+    pay(best.cost); moveTo(best.iid, 'up', { at: best.t }); setCard(best.iid, { mp: best.b[0], mh: best.b[1] }); log(`${seatName(sid)} plays ${nm} on ${cname(best.t)} paying ${best.cost}`);
+  } else if (best.kind === 'event') {
+    pay(best.cost); moveTo(best.iid, 'discard'); log(`${seatName(sid)} plays event ${nm} paying ${best.cost}`); applyFx(sid, best.fx, best.fp, nm);
+  } else if (best.kind === 'attack') {
+    doAttack(sid, best.a, best.t, best.sim);
+  } else if (best.kind === 'deploy') { deployLeader(best.iid); }
+  AI.wait = true; later(() => { withSeat(sid, () => { aiElimHeal(sid); endTurn(sid); }); AI.wait = false; aiTick(); });
+}
+function aiFinish(sid) {
+  const c = counterMove(sid);
+  if (c.kind === 'pass') return passFinal(sid);
+  if (c.k === 'plan') { // take Plan without the human's dialog
+    const cnt = GAME.meta.cnt || {}; if (cnt.plan) return passFinal(sid);
+    mp({ cnt: { plan: sid } }); sp(sid, { passed: true }); GAME.seats[sid].passed = true; draw(sid, 1);
+    const worst = zoneList(sid, 'hand').sort((a, b) => keepVal(sid, a) - keepVal(sid, b))[0]; if (worst) moveTo(worst, 'deck', { bottom: true });
+    log(`${seatName(sid)} takes Plan: draws 1, then puts 1 on the bottom`); const nx = nextActive(sid); if (!nx) endPhase(); else mp({ active: nx }); return;
+  }
+  takeCounter(sid, c.k); AI.wait = true; later(() => { withSeat(sid, () => aiElimHeal(sid)); AI.wait = false; aiTick(); });
+}
+function aiElimHeal(sid) {
+  const seen = (GAME.elimSeen ||= new Set()); for (const o of order()) if (GAME.seats[o]?.elim && !seen.has(o)) { seen.add(o); const b = baseOf(sid); if (b && !GAME.seats[sid].elim) { setCard(b, { d: Math.max(0, (inst(b).d || 0) - 5) }); log(`${seatName(sid)} made the elimination and heals 5`); } }
+}
+function keepVal(sid, iid) {
+  const c = def(inst(iid)), res = resCount(sid).all; let v = c.t === 'Event' ? (effectOf(c.tx) ? 3 : 1) : c.t === 'Upgrade' ? 2 : cardVal(c);
+  const cost = costOf(sid, c); if (cost > res + 3) v -= (cost - res - 3) * 1.5; if (penalty(sid, c)) v -= 2; return v;
+}
+function aiSetup(s) {
+  const lvl = aiLevel(); let h = zoneList(s, 'hand');
+  if (lvl !== 'easy' && !GAME.seats[s].mull && h.filter(i => (def(inst(i)).c || 0) <= 3).length < 2) { mulligan(s); h = zoneList(s, 'hand'); }
+  const pick = lvl === 'easy' ? shuffle([...h]).slice(0, 2) : h.sort((a, b) => keepVal(s, a) - keepVal(s, b)).slice(0, 2);
+  const cards = {}; pick.forEach(i => cards[i] = { z: 'resource', ex: false, k: nk() }); sp(s, { cards, setup: 2 });
+  log(`${seatName(s)} keeps ${h.length - 2} and resources 2`);
+}
+function aiRegroup(s) {
+  if (GAME.seats[s].rgDraw !== GAME.meta.round) regroupDraw(s);
+  const h = zoneList(s, 'hand'), res = resCount(s).all;
+  if (h.length && (res < 7 || h.length > 4)) { const w = h.sort((a, b) => keepVal(s, a) - keepVal(s, b))[0]; moveTo(w, 'resource', { ex: false }); log(`${seatName(s)} resources a card`); }
+  regroupReady(s);
+}
+function withSeat(sid, f) { const v = GAME.view; GAME.view = sid; AI.busy = true; try { f(); } catch (e) { console.error(e); } finally { GAME.view = v; AI.busy = false; } }
+function aiTick() {
+  if (!GAME || !GAME.local || !aiLevel() || AI.paused || AI.timer || AI.busy || AI.wait) return;
+  const m = GAME.meta; if (!m || m.status !== 'playing') return;
+  let job = null;
+  if (m.phase === 'action' && isBot(m.active) && !GAME.seats[m.active]?.passed && !GAME.seats[m.active]?.elim) { const s = m.active; job = () => aiAct(s); }
+  else if (m.phase === 'regroup') { const s = live().find(x => isBot(x) && !GAME.seats[x].regroup); if (s) job = () => aiRegroup(s); }
+  if (!job) return;
+  const sid = m.phase === 'action' ? m.active : live().find(x => isBot(x) && !GAME.seats[x].regroup);
+  AI.timer = setTimeout(() => { AI.timer = 0; if (!GAME || AI.paused) return; const mm = GAME.meta; if (mm.phase !== m.phase || (mm.phase === 'action' && mm.active !== sid)) return aiTick(); withSeat(sid, job); aiTick(); }, ls.get('ts-aispeed', 900));
+}
+
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp };
+
+// ---------- views ----------
+let VIEW = 'play';
+const UI = { art: ls.get('ts-art', true), sel: null, mode: null, deck: null, q: '', ft: '', fa: '', page: 0, lobbies: [], lobUnsub: null, rtab: 'log' };
+function render() {
+  for (const b of document.querySelectorAll('#nav button')) b.classList.toggle('on', b.dataset.nav === VIEW || (VIEW === 'table' && b.dataset.nav === GAME_RETURN));
+  const m = $('#main'); const keep = {}; for (const f of m.querySelectorAll('input[id],select[id],textarea[id]')) keep[f.id] = f.type === 'checkbox' ? f.checked : f.value;
+  const foc = document.activeElement?.id;
+  if (VIEW === 'play') m.innerHTML = viewPlay();
+  else if (VIEW === 'solo') m.innerHTML = viewSolo();
+  else if (VIEW === 'decks') m.innerHTML = viewDecks();
+  else if (VIEW === 'cards') m.innerHTML = viewCards();
+  else if (VIEW === 'rules') m.innerHTML = viewRules();
+  else if (VIEW === 'table') renderTable();
+  setWall();
+  if (VIEW !== 'table') for (const [id, v] of Object.entries(keep)) { const f = document.getElementById(id); if (f && f.tagName !== 'SELECT' || f && [...f.options].some(o => o.value === v)) { if (f.type === 'checkbox') f.checked = v; else if (id !== 'impmsg') f.value = v; } }
+  if (foc) document.getElementById(foc)?.focus();
+}
+function deckOptions(sel) { return Decks.all().map(d => `<option value="${esc(d.id)}" ${d.id === sel ? 'selected' : ''}>${esc(d.name)}${d.sample ? ' (sample)' : ''}</option>`).join(''); }
+function hero(title, text) { return `<section class="hero"><div><h1>${esc(title)}</h1><p>${esc(text)}</p></div><div class="art" aria-hidden="true"><i class="s1"></i><i class="s2"></i><div class="dune"></div><div class="dune2"></div></div></section>`; }
+function viewPlay() {
+  if (WEB) return viewPlayWeb();
+  const can = DB && ME.id;
+  const lob = UI.lobbies.filter(g => g.status === 'lobby' || g.status === 'playing');
+  return `<div class="page">${hero('Play Twin Suns with friends', 'Open a table for 2 to 4 players, pick your deck and share this page. Everyone on the page sees the same live table.')}
+  <div class="grid2"><div class="card"><h3>Create a table</h3>
+  ${can ? `<div class="row" style="margin-top:10px"><label>Table name<input id="tname" value="Twin Suns night"></label><label>Players<select id="tmax"><option>2</option><option>3</option><option selected>4</option></select></label><label>Your deck<select id="tdeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label></div><p><button class="pri" data-act="create">Create table</button></p>`
+      : `<p class="muted">Multiplayer saves the table to this page’s shared storage, so it works on the published page when you’re signed in. You can still use the Playtester and build decks here.</p>`}
+  <p class="muted">Friends need access to this page. Outside your organization, invite them as Editors from the Share menu.</p></div>
+  <div class="card"><h3>Open tables</h3><div class="lob" style="margin-top:10px">${lob.length ? lob.map(g => { const n = Object.values(g.seats || {}).filter(Boolean).length; const mineHere = Object.values(g.seats || {}).some(x => x?.uid === ME.id); return `<div class="g"><div><b>${esc(g.name)}</b><br><span class="muted">${n}/${esc(g.max)} players · ${g.status === 'lobby' ? 'waiting' : 'round ' + esc(g.round || 0)}</span></div><div class="row">${mineHere || g.status !== 'lobby' ? `<button data-act="open" data-g="${esc(g.id)}">${mineHere ? 'Rejoin' : 'Watch'}</button>` : `<select data-jd="${esc(g.id)}">${deckOptions(ls.get('ts-lastdeck'))}</select><button class="pri" data-act="join" data-g="${esc(g.id)}">Join</button>`}</div></div>`; }).join('') : `<p class="muted">${can ? 'No open tables yet. Create one and send your friends the link.' : 'Tables appear here on the shared page.'}</p>`}</div></div></div></div>`;
+}
+function viewPlayWeb() {
+  const code = UI.joinCode || '';
+  const name = `<label>Your name<input id="myname" maxlength="30" value="${esc(ME.name)}" placeholder="What friends see"></label>`;
+  return `<div class="page">${hero('Play Twin Suns with friends', 'Open a table for 2 to 4 players, send the link, and talk over voice chat while you play. No accounts: your browser hosts the table.')}
+  <div class="grid2">${code ? `<div class="card" style="border-color:var(--sun)"><h3>Join table ${esc(code)}</h3><div class="row" style="margin-top:10px">${name}<label>Your deck<select id="jdeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label></div>
+  <p><button class="pri" data-act="netjoin">Join table</button> <button data-act="netwatch">Just watch</button></p><p class="muted">No deck yet? Open <a href="#decks">My Decks</a> and paste your SWUDB deck (JSON or text export), then come back to this link.</p></div>` : ''}
+  <div class="card"><h3>Create a table</h3><div class="row" style="margin-top:10px">${code ? '' : name}<label>Table name<input id="tname" value="Twin Suns night"></label><label>Players<select id="tmax"><option>2</option><option>3</option><option selected>4</option></select></label><label>Your deck<select id="tdeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label></div>
+  <p><button class="${code ? '' : 'pri'}" data-act="create">Create table and get link</button></p><p class="muted">Keep your tab open while you play: your browser runs the table. Voice chat starts from the table once everyone is in.</p></div>
+  ${code ? '' : `<div class="card"><h3>Got a code or link?</h3><div class="row" style="margin-top:10px"><label>Table code or link<input id="jcode" placeholder="e.g. K7QP2M"></label></div><p><button data-act="gojoin">Continue</button></p></div>`}</div></div>`;
+}
+function saveName() { const i = $('#myname'); if (i) { ME.name = i.value.trim().slice(0, 30); ls.set('ts-name', ME.name); setStatus(); } }
+function watchLobbies() {
+  if (UI.lobUnsub || !DB) return;
+  UI.lobUnsub = DB.collection('games').orderBy('created', 'desc').limit(40).onSnapshot(s => { UI.lobbies = s.docs.map(d => ({ ...d.data(), id: d.id })); if (VIEW === 'play') render(); }, () => { UI.lobUnsub = null; });
+}
+function viewSolo() {
+  return `<div class="page">${hero('Playtester', 'Goldfish your deck or set up a full 3 or 4 seat Twin Suns table and play every seat yourself. Undo is on.')}
+  <div class="card"><div class="row"><label>Your deck<select id="sdeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label>
+  <label>Dummy opponents<select id="sn"><option value="0">None (goldfish)</option><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option></select></label>
+  <label>Their decks<select id="sdd">${deckOptions(SAMPLES[1]?.id)}</select></label>
+  <label>Dummies played by<select id="sai">${[['normal', 'AI: Normal'], ['hard', 'AI: Hard'], ['easy', 'AI: Easy'], ['off', 'Me (manual)']].map(([k, t]) => `<option value="${k}" ${ls.get('ts-ai', 'normal') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+  <p class="muted">With the AI on, each dummy sets up, mulligans, resources, plays cards, attacks, deploys its leader and claims counters on its own. Like Force Table’s bot, it weighs every move it can make and takes the best one, without long-term planning. It applies keywords (Sentinel, Raid, Overwhelm, Saboteur, Shielded, Restore, Ambush, Grit, Hidden) and common damage, draw, heal and defeat text. Other card text shows in the log for you to handle. Pick “Me (manual)” to play their turns yourself by switching the seat you’re acting as.</p>
+  <p><button class="pri" data-act="solo">Start playtest</button></p></div></div>`;
+}
+function viewDecks() {
+  const d = UI.deck && Decks.get(UI.deck);
+  const list = Decks.all().map(x => { const v = validate(x); return `<div class="g"><div><b>${esc(x.name)}</b> ${x.sample ? '<span class="pill">sample</span>' : ''}<br><span class="muted">${(x.leaders || []).map(i => esc(BY[i]?.n || '?')).join(' + ')} · ${v.n} cards · ${v.e.length ? '<span class="err">not legal</span>' : '<span class="ok">Twin Suns legal</span>'}</span></div><button data-act="edeck" data-d="${esc(x.id)}">Open</button></div>`; }).join('');
+  return `<div class="page"><div class="grid2"><div class="card"><h2>My Decks</h2><div class="lob" style="margin-top:10px">${list}</div>
+  <h3 style="margin-top:16px">Import a deck</h3><p class="muted">Paste SWUDB JSON, or a text list with lines like <code>1 | Darth Vader | Commanding the First Legion</code> or <code>SOR 010</code>, under Leaders, Base and Deck headings.</p>
+  <textarea id="imp" placeholder="Paste a deck here"></textarea><div class="row"><input id="impname" placeholder="Deck name"><button class="pri" data-act="import">Import</button><button data-act="newdeck">Start empty deck</button></div><div id="impmsg"></div></div>
+  <div class="card">${d ? deckEditor(d) : '<p class="muted">Open a deck to see its list, check legality and edit it.</p>'}</div></div></div>`;
+}
+function deckEditor(d) {
+  const v = validate(d); const ro = d.sample;
+  const grp = {}; for (const id of d.cards) { const c = BY[id]; if (!c) continue; (grp[c.t] ||= []).push(c); }
+  const row = (c, rm) => `<div class="r"><span><span class="ic">${esc(c.c ?? '')}</span> <a href="#" data-act="showc" data-c="${esc(c.id)}">${esc(c.n)}${c.s ? ', ' + esc(c.s) : ''}</a> <span class="muted">${esc(c.set)} ${esc(c.num)}</span></span>${ro ? '' : `<button class="sm" data-act="${rm}" data-c="${esc(c.id)}">Remove</button>`}</div>`;
+  const curve = Array(8).fill(0); for (const id of d.cards) { const c = BY[id]?.c || 0; curve[Math.min(7, c)]++; } const mx = Math.max(1, ...curve);
+  return `<div class="row" style="justify-content:space-between"><h2>${ro ? esc(d.name) : `<input id="dname" value="${esc(d.name)}" style="font-size:20px;width:100%">`}</h2></div>
+  <div class="row">${ro ? `<button class="pri" data-act="copydeck">Copy to My Decks</button>` : `<button class="pri" data-act="savedeck">Save</button><button data-act="deldeck">Delete</button>`}<button data-act="exportdeck">Copy as text</button><button data-act="testdeck">Playtest</button></div>
+  <div>${v.e.map(x => `<div class="err">✗ ${esc(x)}</div>`).join('') || '<div class="ok">✓ Twin Suns legal: 2 leaders, 1 base, ' + v.n + ' singleton cards.</div>'}${v.w.map(x => `<div class="muted">⚠ ${esc(x)}</div>`).join('')}</div>
+  <div class="row" style="align-items:flex-end;height:60px;gap:4px">${curve.map((n, i) => `<div title="${n} cards cost ${i}${i === 7 ? '+' : ''}" style="flex:1;display:grid;gap:2px;text-align:center;font-size:11px"><div style="height:${n / mx * 40}px;background:var(--sun);border-radius:3px"></div>${i}${i === 7 ? '+' : ''}</div>`).join('')}</div>
+  <div class="dl"><h3>Leaders</h3>${d.leaders.map(i => BY[i] && row(BY[i], 'rmlead')).join('')}<h3>Base</h3>${BY[d.base] ? row(BY[d.base], 'rmbase') : '<span class="muted">none</span>'}
+  ${['Unit', 'Event', 'Upgrade'].map(t => grp[t] ? `<h3>${t}s (${grp[t].length})</h3>` + grp[t].sort((a, b) => (a.c || 0) - (b.c || 0) || a.n.localeCompare(b.n)).map(c => row(c, 'rmcard')).join('') : '').join('')}</div>
+  ${ro ? '' : `<h3>Add cards</h3><div class="row"><input id="dq" placeholder="Search name or text" value="${esc(UI.dq || '')}"><button data-act="dsearch">Search</button></div><div class="dl" id="dres">${deckSearchRes(d)}</div>`}`;
+}
+function searchCards(q, ft, fa, lim = 60, off = 0) {
+  const nq = norm(q); const out = [];
+  for (const c of CARDS) { if (ft && c.t !== ft) continue; if (fa && !(c.as || []).includes(fa)) continue; if (nq && !norm(c.n + ' ' + (c.s || '') + ' ' + (c.tx || '') + ' ' + (c.tr || []).join(' ')).includes(nq)) continue; out.push(c); }
+  out.sort((a, b) => (a.t === 'Leader' ? -2 : a.t === 'Base' ? -1 : 0) - (b.t === 'Leader' ? -2 : b.t === 'Base' ? -1 : 0) || (a.c || 0) - (b.c || 0) || a.n.localeCompare(b.n));
+  return { n: out.length, list: out.slice(off, off + lim) };
+}
+function deckSearchRes(d) {
+  if (!UI.dq) return ''; const r = searchCards(UI.dq, '', '', 25);
+  return r.list.map(c => `<div class="r"><span><span class="ic">${esc(c.c ?? '')}</span> <a href="#" data-act="showc" data-c="${esc(c.id)}">${esc(c.n)}${c.s ? ', ' + esc(c.s) : ''}</a> <span class="muted">${esc(c.t)} · ${(c.as || []).map(esc).join('/')}</span></span><button class="sm" data-act="addcard" data-c="${esc(c.id)}" ${d.cards.includes(c.id) ? 'disabled' : ''}>Add</button></div>`).join('') + (r.n > 25 ? `<p class="muted">${r.n - 25} more, refine the search.</p>` : '');
+}
+function tile(c, extra = '') {
+  const src = artSrc(c); const wide = src && (c.t === 'Leader' || c.t === 'Base');
+  return `<div class="cd ${c.t === 'Leader' ? 'leader' : c.t === 'Base' ? 'base' : ''} ${src ? 'art' : ''} ${wide ? 'wide' : ''}" data-act="showc" data-c="${esc(c.id)}" ${src ? '' : `title="${esc(c.n + (c.s ? ', ' + c.s : ''))}"`} ${extra}>${src ? imgTag(src) : ''}<span class="band" style="background:${band(c.as)}"></span>${c.c != null && c.t !== 'Base' ? `<span class="cost">${esc(c.c)}</span>` : ''}<span class="nm">${esc(c.n)}</span><span class="sb">${esc(c.s || '')}</span><span class="ty">${esc(c.t)}${c.tr ? ' · ' + esc(c.tr.slice(0, 2).join(', ')) : ''}</span><span class="ph">${c.t === 'Unit' || c.t === 'Leader' ? `<span class="p">${esc(c.p ?? 0)}</span><span class="h">${esc(c.h ?? 0)}</span>` : c.t === 'Base' ? `<span></span><span class="h">${esc(c.h)}</span>` : ''}</span></div>`;
+}
+function viewCards() {
+  const r = searchCards(UI.q, UI.ft, UI.fa, 60, UI.page * 60);
+  return `<div class="page"><div class="card"><h2>Card database</h2><p class="muted">All ${CARDS.length} cards from the official database, every one legal in Twin Suns.</p>
+  <div class="row"><input id="cq" placeholder="Search name, text or trait" value="${esc(UI.q)}"><select id="cft"><option value="">All types</option>${['Leader', 'Base', 'Unit', 'Event', 'Upgrade'].map(t => `<option ${UI.ft === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
+  <select id="cfa"><option value="">All aspects</option>${Object.keys(ASP).map(a => `<option ${UI.fa === a ? 'selected' : ''}>${a}</option>`).join('')}</select><button data-act="csearch">Search</button><span class="muted">${r.n} cards</span></div></div>
+  <div class="grid2" style="grid-template-columns:minmax(0,1fr) 340px"><div class="cgrid">${r.list.map(c => tile(c)).join('')}</div><div class="side"><div class="detail" id="cdet"><p class="muted">Pick a card to read it.</p></div></div></div>
+  <div class="row">${UI.page > 0 ? '<button data-act="cprev">Previous</button>' : ''}${(UI.page + 1) * 60 < r.n ? '<button data-act="cnext">Next</button>' : ''}</div></div>`;
+}
+function cardDetailHTML(c, x) {
+  const leader = c.t === 'Leader' || c.front; const f = c.front || c;
+  const fs = artSrc(f), bs = leader ? artSrc(f, true) : null;
+  const pics = fs ? `<div class="pics">${c.front && bs ? imgTag(bs) + imgTag(fs) : imgTag(fs) + (bs ? imgTag(bs) : '')}</div>` : '';
+  let h = pics + `<div><h3>${esc(c.n)}</h3>${c.s ? `<div class="muted">${esc(c.s)}</div>` : ''}<div class="row" style="margin-top:4px">${(c.as || []).map(a => `<span class="asp" style="background:${ASP[a]};color:${a === 'Heroism' ? '#2a1d12' : '#fff'}">${esc(a)}</span>`).join(' ')} <span class="pill">${esc(c.t)}</span>${c.set ? `<span class="pill">${esc(c.set)} ${esc(c.num)}</span>` : ''}${c.ar ? `<span class="pill">${esc(c.ar.join('/'))}</span>` : ''}</div></div>`;
+  const st = []; if (c.c != null && c.t !== 'Base') st.push(`Cost ${esc(c.c)}`); if (!['Event', 'Upgrade', 'Base'].includes(c.t) && c.p != null) st.push(`${esc(c.p)} power`); if (c.h != null && c.t !== 'Upgrade' && c.t !== 'Event') st.push(`${esc(c.h)} HP`);
+  if (c.t === 'Upgrade' && BONUS[c.id]) st.push(`+${BONUS[c.id][0]}/+${BONUS[c.id][1]}`);
+  if (st.length) h += `<div><b>${st.join(' · ')}</b></div>`;
+  if (c.tr) h += `<div class="muted">${esc(c.tr.join(' · '))}</div>`;
+  if (c.tx) h += `<div class="tx">${icons(c.tx)}</div>`; if (c.ax) h += `<div class="tx muted">${icons(c.ax)}</div>`;
+  if (leader && f.b && !c.front) h += `<div class="tx"><b>Unit side (deploy ${esc(f.b.c)}, ${esc(f.b.p)}/${esc(f.b.h)}):</b> ${icons(f.b.tx)}</div>`;
+  if (c.front) h += `<div class="tx muted"><b>Leader side:</b> ${icons(f.tx)}</div>`;
+  return h;
+}
+function viewRules() {
+  return `<div class="page">${hero('Twin Suns quick rules', 'The official format rules this table is built around, from the Comprehensive Rules v9.0 (9 Oct 2026).')}
+  <div class="card rules"><h3>Decks</h3><ul><li>Exactly 2 different leaders. Their starting sides can’t have both Heroism and Villainy.</li><li>Exactly 1 base, and at least 80 other cards. Singleton: at most 1 copy of any card.</li><li>Both leaders and the base give their aspect icons to the deck.</li></ul>
+  <h3>Setup</h3><ul><li>Both leaders start leader side up. Draw 6, mulligan once if you want, then resource 2.</li><li>The initiative, blast and plan counters start in the centre.</li></ul>
+  <h3>Action phase</h3><ul><li>Turns go clockwise from the initiative player. You can’t pass while a counter is still available.</li><li>Each turn: play a card, attack, use an action ability, or take one available counter. Taking a counter is your pass for the round.</li><li><b>Initiative:</b> you act first next round. <b>Blast:</b> deal 1 damage to each opponent’s base. <b>Plan:</b> draw 1, then put 1 card from your hand on the bottom of your deck.</li><li>With 3 players, the third counter taken ends the phase. With 4, the last player keeps acting and passes when they choose.</li></ul>
+  <h3>Regroup</h3><ul><li>Draw 2, you may resource 1, ready everything. Blast and plan return to the centre.</li></ul>
+  <h3>Winning</h3><ul><li>A player at 0 base HP is eliminated and their cards leave the game. Whoever eliminated them heals 5 from their own base.</li><li>The game ends at the end of the phase with the first elimination. The highest remaining base HP wins, and ties share the win.</li><li>Sentinel only protects its controller. Deals aren’t binding.</li></ul>
+  <h3>How this table works</h3><ul><li>It’s a shared sandbox like EDHLAB: the table tracks counters, turns and damage, and you resolve card text yourself.</li><li>Click any card to see its text and actions. Drag cards between zones on a computer.</li><li>Upgrade bonuses aren’t in the official data feed. The two sample decks have theirs filled in. For other upgrades, set the bonus with the power and HP buttons on the upgrade.</li></ul></div></div>`;
+}
+
+// ----- table view -----
+function cardTile(iid, opts = {}) {
+  const x = inst(iid); if (!x) return ''; const d = def(x); const sid = iid.split('-')[0];
+  const hidden = opts.hidden; if (hidden) return `<div class="cd back" data-i="${esc(iid)}" title="Face down"></div>`;
+  const s = ['ground', 'space', 'leader'].includes(x.z) || x.z === 'base' ? stats(iid) : null;
+  const cls = ['cd', x.ex ? 'ex' : '', x.tok ? 'tok' : '', x.z === 'leader' ? 'leader' : '', x.z === 'base' ? 'base' : '', UI.sel === iid ? 'sel' : ''].join(' ');
+  let ph = '';
+  if (x.z === 'base') ph = `<span class="hpbig">${esc(Math.max(0, d.h - (x.d || 0)))}<small>/${esc(d.h)}</small></span>`;
+  else if (d.t === 'Unit' || d.t === 'Leader Unit' || d.t === 'Token Unit' || (x.z === 'leader')) ph = `<span class="ph"><span class="p">${esc(s ? s.p : d.p ?? 0)}</span><span class="h">${esc(s ? s.h : d.h ?? 0)}</span></span>`;
+  const real = x.tok ? null : BY[x.c]; const back = real && real.t === 'Leader' && x.side === 'U'; const src = artSrc(real, back);
+  const wide = src && (x.z === 'base' || (x.z === 'leader' && !back)); let mod = '';
+  if (src && s && x.z !== 'base') { const pd = d.p ?? 0, hd = d.h ?? 0; if (s.p !== pd || s.h !== hd || x.z === 'leader') mod = `<span class="mod">${esc(s.p)}/${esc(s.h)}</span>`; }
+  const own = SEATCOL[sid]; const ctl = x.ctrl ? `<span class="pill" style="position:absolute;left:8px;bottom:38px;font-size:9px;border-color:${own}">${esc(seatName(sid))}</span>` : '';
+  const ups = ['ground', 'space', 'base'].includes(x.z) ? attachedTo(iid).map(u => `<div class="upg" data-i="${esc(u.iid)}" draggable="true" title="${esc(cname(u.iid))}">⊕ ${esc(def(u.x).n)} ${u.x.mp || u.x.mh ? `+${u.x.mp || 0}/+${u.x.mh || 0}` : ''}</div>`).join('') + capturedBy(iid).map(cp => `<div class="upg cap" data-i="${esc(cp.iid)}">⛓ ${esc(def(cp.x).n)}</div>`).join('') : '';
+  return `<div class="slot"><div class="${cls} ${src ? 'art' : ''} ${wide ? 'wide' : ''}" data-i="${esc(iid)}" draggable="true" ${src ? '' : `title="${esc(d.n + (d.s ? ', ' + d.s : ''))}"`}>${src ? imgTag(src) : ''}${mod}<span class="band" style="background:${band(d.as)}"></span>${d.c != null && x.z !== 'base' && x.z !== 'leader' ? `<span class="cost">${esc(d.c)}</span>` : x.z === 'leader' && BY[x.c]?.b ? `<span class="cost" title="Deploy cost">${esc(BY[x.c].b.c)}</span>` : ''}<span class="nm">${esc(d.n)}</span><span class="sb">${esc(d.s || '')}</span><span class="ty">${esc(d.t)}${(d.kw || []).length && x.z !== 'base' ? ' · ' + esc(d.kw.slice(0, 2).join(', ')) : ''}</span>${ph}${x.d && x.z !== 'base' ? `<span class="bd d">${esc(x.d)}</span>` : ''}${x.sh ? `<span class="bd s">🛡${esc(x.sh)}</span>` : ''}${x.xp ? `<span class="bd x">+${esc(x.xp)}</span>` : ''}${ctl}</div>${ups}</div>`;
+}
+function boardHTML(sid, big) {
+  const s = GAME.seats[sid], m = GAME.meta; if (!s) return '';
+  const act = m.active === sid && m.phase === 'action', r = resCount(sid);
+  const units = z => allCards().filter(o => o.x.z === z && ctrlOf(o) === sid && !GAME.seats[o.sid]?.elim).sort((a, b) => (a.x.k || 0) - (b.x.k || 0)).map(o => cardTile(o.iid)).join('');
+  const st = s.elim ? '<span class="pill err">eliminated</span>' : act ? '<span class="pill" style="background:var(--sun);color:#1b0f08">acting now</span>' : s.passed && m.phase === 'action' ? '<span class="pill">passed</span>' : m.phase === 'regroup' ? (s.regroup ? '<span class="pill">regroup done</span>' : '<span class="pill">regrouping</span>') : m.phase === 'setup' ? (s.setup === 2 ? '<span class="pill">ready</span>' : '<span class="pill">setting up</span>') : '';
+  const cnt = m.cnt || {}; const took = Object.entries(cnt).filter(([, v]) => v === sid).map(([k]) => k);
+  const hand = zoneList(sid, 'hand').length, dk = (s.deck || []).length, dc = zoneList(sid, 'discard');
+  const viewer = GAME.view === sid;
+  return `<section class="board ${act ? 'act' : ''} ${s.elim ? 'elim' : ''}" data-seat="${sid}" style="border-top:4px solid ${SEATCOL[sid]}">${ART() ? artLayer(s.leaders?.[0] && leaderArt(s.leaders[0]), 'lead') : ''}
+  <div class="bhead"><span class="who">${esc(seatName(sid))}</span>${m.init === sid ? '<span class="pill" title="Has the initiative">☀ initiative</span>' : ''}${took.map(k => `<span class="pill">took ${esc(k)}</span>`).join('')}${st}<span class="muted">${esc(s.deckName || '')}</span>${s.force ? '<span class="pill">The Force</span>' : ''}${s.credits ? `<span class="pill">${esc(s.credits)} credits</span>` : ''}</div>
+  ${s.elim ? '' : `<div class="bstrip">${zoneList(sid, 'base').map(i => cardTile(i)).join('')}${zoneList(sid, 'leader').map(i => cardTile(i)).join('')}
+  <div class="res" data-act="res" data-s="${sid}" data-drop="resource" data-seat="${sid}" title="Resources"><span class="muted">Resources</span><b>${r.ready}/${r.all}</b><span class="muted">ready</span></div>
+  <div class="pile" data-act="deck" data-s="${sid}" data-drop="deck" data-seat="${sid}"><span><b>${dk}</b>deck</span></div>
+  <div class="pile disc" data-act="disc" data-s="${sid}" data-drop="discard" data-seat="${sid}"><span><b>${dc.length}</b>discard${dc.length ? `<br><span class="muted" style="font-size:10px">${esc(def(inst(dc[dc.length - 1])).n)}</span>` : ''}</span></div>
+  ${viewer ? '' : `<div class="pile disc" data-drop="hand" data-seat="${sid}"><span><b>${hand}</b>in hand</span></div>`}</div>
+  <div class="zrow"><span class="zlab">Ground</span><div class="zone" data-drop="ground" data-seat="${sid}">${units('ground')}</div></div>
+  <div class="zrow"><span class="zlab">Space</span><div class="zone" data-drop="space" data-seat="${sid}">${units('space')}</div></div>`}
+  ${big && viewer && !s.elim ? `<div class="zrow"><span class="zlab">Hand</span><div class="hand" data-drop="hand" data-seat="${sid}">${zoneList(sid, 'hand').map(i => cardTile(i)).join('') || '<span class="muted">Empty hand</span>'}</div></div>` : ''}
+  </section>`;
+}
+function centerHTML() {
+  const m = GAME.meta, v = GAME.view, cnt = m.cnt || {};
+  const seats = SEATS.filter(s => m.seats[s]);
+  const lbl = { initiative: ['Initiative', 'Act first next round'], blast: ['Blast', '1 damage to each opponent'], plan: ['Plan', 'Draw 1, bottom 1'] };
+  if (m.status === 'lobby') {
+    return `<div class="center"><div><div class="phase">Waiting for players</div><div class="muted">${seats.length}/${esc(m.max)} seated: ${seats.map(s => esc(seatName(s))).join(', ')}</div></div>
+    ${v ? `<label>My deck<select id="chdeck">${deckOptions()}</select></label><button data-act="chdeck">Switch deck</button>` : ''}
+    ${isHost() ? `<button class="pri" data-act="start" ${seats.length < 2 ? 'title="You can start alone to test, but invite friends first"' : ''}>Start game</button>` : '<span class="muted">The host starts the game.</span>'}
+    <button data-act="copylink">Copy table link</button><button data-act="leave">Leave</button></div>`;
+  }
+  if (m.status === 'over') {
+    const r = m.result || { rows: [] };
+    return `<div class="center"><div><div class="phase">Game over</div><div>${r.rows.map(x => `<span class="pill" style="border-color:${SEATCOL[x.s]}">${esc(seatName(x.s))}: ${esc(x.hp)} HP${x.elim ? ' (eliminated)' : ''}${!x.elim && x.hp === r.best ? ' 🏆' : ''}</span>`).join(' ')}</div></div><button data-act="leave">Back</button>${GAME.local ? '<button data-act="undo">Undo</button>' : ''}</div>`;
+  }
+  const s = v && GAME.seats[v]; const myTurn = m.phase === 'action' && m.active === v && mine(v);
+  let ctl = '';
+  if (m.phase === 'setup' && s && mine(v)) {
+    if (s.setup === 1) { const r = resCount(v).all; ctl = `<div><b>Setup:</b> ${s.mull ? '' : '<button data-act="mull">Mulligan (once)</button>'} Resource 2 cards from your hand (click a card, then Resource). <b>${r}/2</b></div>${r >= 2 ? '<button class="pri" data-act="setupdone">I’m ready</button>' : ''}`; }
+    else ctl = '<span class="muted">Waiting for everyone to finish setup…</span>';
+  } else if (m.phase === 'action') {
+    const left = countersLeft();
+    ctl = myTurn ? `<div class="ctr">${['initiative', 'blast', 'plan'].map(k => `<button data-act="counter" data-k="${k}" ${cnt[k] ? 'disabled class="taken"' : ''}><b>${lbl[k][0]}</b>${cnt[k] ? 'taken by ' + esc(seatName(cnt[k])) : esc(lbl[k][1])}</button>`).join('')}</div>
+      <button class="pri" data-act="endturn">Done, next player</button>${!left.length ? '<button data-act="pass">Pass for the round</button>' : ''}`
+      : `<div class="ctr">${['initiative', 'blast', 'plan'].map(k => `<span class="pill">${lbl[k][0]}: ${cnt[k] ? esc(seatName(cnt[k])) : 'available'}</span>`).join('')}</div><span class="muted">${esc(seatName(m.active))} is acting.</span>`;
+  } else if (m.phase === 'regroup' && s && mine(v)) {
+    ctl = s.regroup ? '<span class="muted">Waiting for others to regroup…</span>' : `<div><b>Regroup:</b> ${s.rgDraw === m.round ? '✓ drew 2' : '<button data-act="rgdraw">Draw 2</button>'} You may resource 1 card from hand. </div><button class="pri" data-act="rgready">Ready all &amp; finish</button>`;
+  }
+  if (!isHost() && GAME.meta.phase === 'regroup' && live().every(x => GAME.seats[x].regroup)) ctl += '<button data-act="nextround">Start next round</button>';
+  const seatsel = GAME.local || seats.filter(x => mine(x)).length > 1 ? `<label>Acting as<select id="viewas">${seats.map(x => `<option value="${x}" ${x === v ? 'selected' : ''}>${esc(seatName(x))}</option>`).join('')}</select></label>` : '';
+  return `<div class="center"><div><div class="phase">Round ${esc(m.round || 0)} · ${esc(m.phase)}</div><div class="muted">${m.elimPending ? '<span class="err">A player was eliminated: the game ends at the end of this phase.</span>' : ''}</div></div>${m.elimPending && v && mine(v) && !GAME.seats[v]?.elim ? '<button data-act="elimheal" title="The player who made the elimination heals 5">I eliminated them: heal 5</button>' : ''}${seatsel}${ctl}
+  <span style="flex:1"></span>${GAME.net && NET.code ? `<button data-act="copylink" title="Table code ${esc(NET.code)}">Invite link</button>` : ''}${GAME.local && m.ai ? `<span class="pill">AI: ${esc(AI_LEVELS[m.ai] || m.ai)}${m.phase === 'action' && isBot(m.active) && !AI.paused ? ' · thinking…' : ''}</span><button data-act="aipause">${AI.paused ? 'Resume AI' : 'Pause AI'}</button><button data-act="aispeed" title="Change how fast the AI moves">Speed: ${({ 400: 'fast', 900: 'normal', 1500: 'slow' })[ls.get('ts-aispeed', 900)] || 'normal'}</button>` : ''}${GAME.local ? '<button data-act="undo">Undo</button>' : ''}<button data-act="tokens">Tokens</button><button data-act="leave">Leave</button></div>`;
+}
+function renderTable() {
+  const m = $('#main'); if (!GAME || !GAME.meta) { m.innerHTML = '<p class="loading">Opening the table…</p>'; return; }
+  const seats = SEATS.filter(s => GAME.meta.seats[s] && GAME.seats[s]);
+  const v = GAME.view; const o = order().length ? order() : seats; const vi = o.indexOf(v);
+  const opps = vi >= 0 ? [...o.slice(vi + 1), ...o.slice(0, vi)] : o.filter(s => s !== v);
+  const side = $('.table .side'); const chatVal = $('#chat')?.value || ''; const scroll = window.scrollY;
+  const keepSide = side && UI.keepSide;
+  m.innerHTML = `<div class="table"><div class="tmain">${UI.mode ? `<div class="center" style="border-color:var(--sun)"><b>${UI.mode.kind === 'attack' ? 'Attack: click the unit or base to attack' : UI.mode.kind === 'attach' ? 'Attach: click a unit or base' : UI.mode.kind === 'capture' ? 'Capture: click the unit that captures it' : ''}</b><button data-act="cancelmode">Cancel</button></div>` : ''}
+  <div class="opps">${opps.filter(s => GAME.seats[s]).map(s => boardHTML(s)).join('')}</div>${centerHTML()}${v && GAME.seats[v] ? boardHTML(v, true) : ''}</div>
+  <aside class="side">${voiceHTML()}<div class="detail" id="det">${detailHTML()}</div>${logHTML()}</aside></div>`;
+  const ch = $('#chat'); if (ch) ch.value = chatVal; window.scrollTo(0, scroll);
+}
+function logHTML() {
+  const e = Object.values(GAME.log?.e || {}).sort((a, b) => b[0] - a[0]).slice(0, 150);
+  return `<div class="log"><b>Table log &amp; chat</b><div class="lines">${e.map(x => `<div class="${x[3] ? 'c' : ''}"><span class="muted">${new Date(x[0]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> ${x[3] ? '<b>' + esc(seatName(x[1])) + ':</b> ' : ''}${esc(x[2])}</div>`).join('')}</div>
+  <form class="row" data-act="chatf"><input id="chat" placeholder="Say something" style="flex:1" autocomplete="off"><button>Send</button></form></div>`;
+}
+function detailHTML() {
+  const iid = UI.sel; const x = iid && inst(iid);
+  if (!x) return `<p class="muted">Click a card to read it and act on it. ${GAME.local ? 'You can act for every seat in the Playtester.' : ''}</p>`;
+  const d = def(x), sid = iid.split('-')[0], isMine = mine(sid) || mine(x.ctrl) || GAME.local, s = ['ground', 'space', 'base', 'leader'].includes(x.z) ? stats(iid) : null;
+  const hiddenHand = x.z === 'hand' && !mine(sid) && !GAME.local; if (hiddenHand) return '<p class="muted">That card is in someone’s hand.</p>';
+  const resHidden = (x.z === 'resource' || x.z === 'deck') && !mine(sid) && !GAME.local; if (resHidden) return '<p class="muted">Face-down card.</p>';
+  let h = cardDetailHTML(d.front ? d : (x.tok ? { ...d, t: 'Token Unit' } : d), x);
+  h += `<div class="muted">Owner: ${esc(seatName(sid))}${x.ctrl ? ' · controlled by ' + esc(seatName(x.ctrl)) : ''} · in ${esc(x.z === 'up' ? 'play (upgrade)' : x.z)}</div>`;
+  const B = (a, t, extra = '') => `<button class="sm" data-act="${a}" ${extra}>${t}</button>`;
+  const ctl = (lab, k, v) => `<span class="ctl">${lab}<button class="sm" data-act="adj" data-k="${k}" data-v="-1">−</button><b>${esc(v || 0)}</b><button class="sm" data-act="adj" data-k="${k}" data-v="1">+</button></span>`;
+  const a = [];
+  if (x.z === 'hand') { const pen = penalty(sid, d); const cost = (d.c || 0) + pen; a.push(`<span class="ctl">Pay<button class="sm" data-act="payadj" data-v="-1">−</button><b id="pay">${cost}</b><button class="sm" data-act="payadj" data-v="1">+</button></span>`, B('play', `Play${pen ? ' (incl. +' + pen + ' aspect)' : ''}`), B('to-resource', 'Resource'), B('to-discard', 'Discard'), B('to-deck', 'Top of deck'), B('to-deckb', 'Bottom of deck'), B('to-ground', 'Put in ground'), B('to-space', 'Put in space')); }
+  if (x.z === 'leader') { a.push(B('exh', x.ex ? 'Ready' : 'Exhaust (use action)')); if (!x.epic) a.push(B('deploy', `Deploy (${BY[x.c]?.b?.c ?? '?'} resources)`)); else a.push('<span class="muted">Epic action used</span>'); }
+  if (['ground', 'space'].includes(x.z)) {
+    a.push(B('exh', x.ex ? 'Ready' : 'Exhaust'), B('attack', 'Attack…', x.ex ? 'disabled' : ''), ctl('Damage', 'd', x.d), ctl('Shield', 'sh', x.sh), ctl('Exp', 'xp', x.xp), ctl('Power', 'mp', x.mp), ctl('HP', 'mh', x.mh), B('defeat', 'Defeat'), B('to-hand', 'Return to hand'), B('to-deck', 'Top of deck'), B('to-deckb', 'Bottom of deck'), B('capture', 'Captured by…'), B(x.z === 'ground' ? 'to-space' : 'to-ground', x.z === 'ground' ? 'Move to space' : 'Move to ground'));
+    if (!x.tok) a.push(B('to-resource', 'Resource it'));
+    a.push(`<span class="ctl">Give control to <select id="ctrlto">${order().filter(o => o !== ctrlOf({ sid, x })).map(o => `<option value="${o}">${esc(seatName(o))}</option>`).join('')}</select>${B('control', 'Give')}</span>`);
+    if (s) h += `<div><b>Now ${s.p} power · ${s.rem}/${s.h} HP left</b></div>`;
+  }
+  if (x.z === 'up') a.push(ctl('Power bonus', 'mp', x.mp), ctl('HP bonus', 'mh', x.mh), B('to-discard', 'Defeat (discard)'), B('to-hand', 'Return to hand'), B('reattach', 'Move to another unit'));
+  if (x.z === 'captured') a.push(B('rescue', 'Rescue'), B('to-discard', 'Discard'));
+  if (x.z === 'base') { a.push(ctl('Damage', 'd', x.d), B('heal5', 'Heal 5'), B('dmg5', '5 damage')); }
+  if (x.z === 'resource') a.push(B('exh', x.ex ? 'Ready' : 'Exhaust'), B('to-hand', 'To hand (Smuggle)'), B('to-discard', 'Discard'), B('to-ground', 'Play to ground'), B('to-space', 'Play to space'));
+  if (x.z === 'discard') a.push(B('to-hand', 'To hand'), B('to-deck', 'Top of deck'), B('to-deckb', 'Bottom of deck'), B('to-ground', 'Play to ground'), B('to-space', 'Play to space'), B('to-resource', 'Resource'));
+  if (x.z === 'deck') a.push(B('to-hand', 'To hand'), B('to-discard', 'Discard'), B('to-ground', 'Play to ground'), B('to-space', 'Play to space'), B('to-resource', 'Resource'), B('to-deckb', 'Bottom of deck'));
+  if (!isMine && !['ground', 'space', 'base', 'up', 'captured'].includes(x.z)) return h;
+  return h + `<div class="acts">${a.join('')}</div>`;
+}
+
+// ----- modals -----
+function modal(html) { const m = $('#modal'); m.innerHTML = `<div class="box">${html}<div class="row"><button data-act="mclose">Close</button></div></div>`; m.hidden = false; }
+function mclose() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
+function listModal(title, sid, ids, acts, note = '') {
+  modal(`<h3>${esc(title)}</h3>${note ? `<p class="muted">${esc(note)}</p>` : ''}<div class="mlist">${ids.map(i => { const d = def(inst(i)); return `<div class="it"><span><span class="ic">${esc(d.c ?? '')}</span> <b>${esc(d.n)}</b>${d.s ? ', ' + esc(d.s) : ''} <span class="muted">${esc(d.t)}</span></span><span class="row">${acts.map(([a, t]) => `<button class="sm" data-act="m-${a}" data-i="${esc(i)}">${t}</button>`).join('')}<button class="sm" data-act="m-show" data-i="${esc(i)}">Read</button></span></div>`; }).join('') || '<p class="muted">Nothing here.</p>'}</div>`);
+}
+function deckModal(sid) {
+  const mineS = mine(sid);
+  if (!mineS) return modal(`<h3>${esc(seatName(sid))}’s deck</h3><p>${(GAME.seats[sid].deck || []).length} cards.</p><div class="row"><button data-act="m-mill" data-s="${sid}">Discard top card</button></div>`);
+  modal(`<h3>Deck (${(GAME.seats[sid].deck || []).length})</h3><div class="row"><button class="pri" data-act="m-draw" data-s="${sid}">Draw 1</button><button data-act="m-drawn" data-s="${sid}">Draw…</button><input id="nn" type="number" min="1" max="20" value="2" style="width:70px"><button data-act="m-look" data-s="${sid}">Look at top N</button><button data-act="m-search" data-s="${sid}">Search deck</button><button data-act="m-shuffle" data-s="${sid}">Shuffle</button><button data-act="m-mill" data-s="${sid}">Discard top card</button><button data-act="m-restop" data-s="${sid}">Resource top card</button></div>`);
+}
+const PILE_ACTS = [['hand', 'Hand'], ['ground', 'Ground'], ['space', 'Space'], ['resource', 'Resource'], ['discard', 'Discard'], ['top', 'Top'], ['bottom', 'Bottom']];
+function planModal(sid, drawn) {
+  if (!mine(sid)) return;
+  setTimeout(() => listModal('Plan: put 1 card from your hand on the bottom of your deck', sid, zoneList(sid, 'hand'), [['planbot', 'Put on bottom']], drawn ? `You drew ${cname(drawn)}.` : ''), 60);
+}
+function tokenModal() {
+  const v = GAME.view; if (!v) return;
+  modal(`<h3>Tokens and counters for ${esc(seatName(v))}</h3><div class="row"><label>How many<input id="tn" type="number" min="1" max="10" value="1" style="width:80px"></label><label class="row" style="display:flex"><input id="tex" type="checkbox" checked> enters exhausted</label></div>
+  <div class="row">${Object.entries(TOKENS).map(([k, t]) => `<button data-act="m-tok" data-k="${k}">${esc(t.n)} ${t.p}/${t.h} ${esc(t.ar[0])}</button>`).join('')}</div>
+  <div class="row"><input id="tcn" placeholder="Custom token name" value="Mandalorian"><input id="tcp" type="number" value="2" style="width:70px" aria-label="Power"><input id="tch" type="number" value="2" style="width:70px" aria-label="HP"><select id="tca"><option>Ground</option><option>Space</option></select><button data-act="m-tokc">Create custom</button></div>
+  <div class="row"><button data-act="m-force">${GAME.seats[v].force ? 'Lose' : 'Gain'} the Force</button><span class="ctl">Credits<button class="sm" data-act="m-cred" data-v="-1">−</button><b>${esc(GAME.seats[v].credits || 0)}</b><button class="sm" data-act="m-cred" data-v="1">+</button></span></div>`);
+}
+function attackModal(a, t) {
+  const sa = stats(a), tx = inst(t), tbase = tx.z === 'base'; const st = tbase ? null : stats(t);
+  const ow = (def(inst(a)).kw || []).includes('Overwhelm');
+  modal(`<h3>${esc(cname(a))} attacks ${tbase ? esc(seatName(t.split('-')[0])) + '’s base' : esc(cname(t))}</h3>
+  <p class="muted">Check the keywords and effects (Raid, Saboteur, Sentinel, Grit and so on) and adjust the numbers before resolving.</p>
+  <div class="row"><label>Attacker deals<input id="ap" type="number" value="${sa.p}" style="width:90px"></label>${tbase ? '' : `<label>Defender deals back<input id="dp" type="number" value="${st.p}" style="width:90px"></label><label class="row" style="display:flex"><input id="ow" type="checkbox" ${ow ? 'checked' : ''}> Overwhelm</label>`}</div>
+  <div class="row"><button class="pri" data-act="m-resolve" data-a="${esc(a)}" data-t="${esc(t)}">Resolve attack</button></div>`);
+}
+
+// ---------- events ----------
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act],[data-i],[data-nav]'); if (!el) return;
+  if (el.dataset.nav) { if (GAME && VIEW === 'table' && !confirmLeave()) return; closeGame(); VIEW = el.dataset.nav; try { history.replaceState(null, '', '#' + VIEW); } catch { } if (VIEW === 'play') watchLobbies(); render(); return; }
+  const a = el.dataset.act;
+  if (el.tagName === 'A') e.preventDefault();
+  // table card clicks
+  if (!a && el.dataset.i && GAME) { return clickCard(el.dataset.i); }
+  if (a === 'chatf') return;
+  try { await handle(a, el, e); } catch (err) { console.error(err); toast('Something went wrong: ' + (err?.message || err)); }
+});
+function confirmLeave() { return true; }
+document.addEventListener('submit', e => { e.preventDefault(); if (e.target.dataset.act === 'chatf') { const i = $('#chat'); const t = i.value.trim(); if (t && GAME) { log(t, true); i.value = ''; } } });
+function clickCard(iid) {
+  const x = inst(iid); if (!x) return;
+  if (UI.mode) {
+    const md = UI.mode;
+    if (md.kind === 'attack' && iid !== md.iid && (['ground', 'space', 'base'].includes(x.z))) { UI.mode = null; attackModal(md.iid, iid); return; }
+    if (md.kind === 'attach' && ['ground', 'space', 'base'].includes(x.z) && iid !== md.iid) { act(() => attach(md.iid, iid)); if (md.paid) log(`(${md.paid.trim()})`); UI.mode = null; UI.sel = md.iid; schedule(); return; }
+    if (md.kind === 'capture' && ['ground', 'space'].includes(x.z) && iid !== md.iid) { act(() => { const n = cname(md.iid); moveTo(md.iid, 'captured', { at: iid }); log(`${n} is captured by ${cname(iid)}`); }); UI.mode = null; schedule(); return; }
+  }
+  UI.sel = UI.sel === iid ? null : iid; schedule();
+}
+async function handle(a, el, e) {
+  const v = GAME?.view, iid = el.dataset.i || UI.sel;
+  switch (a) {
+    case 'netjoin': case 'netwatch': { saveName(); const dk = a === 'netjoin' ? $('#jdeck').value : null; if (dk) ls.set('ts-lastdeck', dk); return netJoin(UI.joinCode, dk); }
+    case 'gojoin': { const c = ($('#jcode').value || '').toUpperCase().replace(/^.*#JOIN-/, '').replace(/[^A-Z0-9]/g, ''); if (!c) return toast('Enter a table code'); UI.joinCode = c; try { history.replaceState(null, '', '#join-' + c); } catch { } return render(); }
+    case 'vjoin': return VOICE.join();
+    case 'vmute': return VOICE.toggleMute();
+    case 'vleave': return VOICE.leave();
+    case 'create': { const dk = $('#tdeck').value; ls.set('ts-lastdeck', dk); if (WEB) { saveName(); return netCreate($('#tname').value.trim(), +$('#tmax').value, dk); } return createTable($('#tname').value.trim(), +$('#tmax').value, dk); }
+    case 'join': { const dk = $(`[data-jd="${el.dataset.g}"]`).value; ls.set('ts-lastdeck', dk); return joinTable(el.dataset.g, dk); }
+    case 'open': GAME_RETURN = 'play'; return openGame(el.dataset.g);
+    case 'solo': { const dk = $('#sdeck').value; ls.set('ts-lastdeck', dk); const n = +$('#sn').value; const ai = $('#sai').value; ls.set('ts-ai', ai); return startSolo(dk, Array(n).fill($('#sdd').value), ai); }
+    case 'aipause': { AI.paused = !AI.paused; toast(AI.paused ? 'AI paused. You can act for the dummies yourself.' : 'AI resumed'); schedule(); aiTick(); return; }
+    case 'aispeed': { const sp2 = ls.get('ts-aispeed', 900); const nx = sp2 > 1200 ? 400 : sp2 > 600 ? 1500 : 900; ls.set('ts-aispeed', nx); toast(`AI speed: ${nx === 400 ? 'fast' : nx === 900 ? 'normal' : 'slow'}`); schedule(); return; }
+    case 'start': return startGame();
+    case 'leave': return leaveTable();
+    case 'copylink': if (WEB && NET.code) { const l = joinLink(NET.code); try { await navigator.clipboard.writeText(l); toast('Link copied. Send it to your friends.'); } catch { toast('Copy this link: ' + l, 10000); } return; } try { await navigator.clipboard.writeText(location.href.split('#')[0] + '#table-' + GAME.id); toast('Link copied. Friends open it to join.'); } catch { toast('Copy this page’s link and add #table-' + GAME.id); } return;
+    case 'chdeck': return changeDeck($('#chdeck').value);
+    case 'undo': if (!GAME.store.undo()) toast('Nothing to undo'); return;
+    case 'cancelmode': UI.mode = null; return schedule();
+    case 'mull': return act(() => mulligan(v));
+    case 'setupdone': sp(v, { setup: 2 }); log(`${seatName(v)} is ready`); return;
+    case 'counter': return act(() => takeCounter(v, el.dataset.k));
+    case 'endturn': return act(() => endTurn(v));
+    case 'pass': return act(() => passFinal(v));
+    case 'rgdraw': return act(() => regroupDraw(v));
+    case 'rgready': return act(() => regroupReady(v));
+    case 'nextround': return act(() => startRound());
+    case 'tokens': return tokenModal();
+    case 'res': { const sid = el.dataset.s; if (!mine(sid)) return toast(`${seatName(sid)} has ${resCount(sid).all} resources, ${resCount(sid).ready} ready`); return listModal('Resources', sid, zoneList(sid, 'resource'), [['exh', 'Exhaust/ready'], ['hand', 'To hand'], ['discard', 'Discard']], `${resCount(sid).ready} of ${resCount(sid).all} ready`); }
+    case 'deck': return deckModal(el.dataset.s);
+    case 'disc': { const sid = el.dataset.s; return listModal(`${seatName(sid)}’s discard pile`, sid, zoneList(sid, 'discard').reverse(), mine(sid) ? PILE_ACTS.filter(p => p[0] !== 'discard') : []); }
+    case 'mclose': return mclose();
+    // card detail actions
+    case 'play': { const pay = +($('#pay')?.textContent || 0); UI.sel = null; return act(() => playCard(iid, pay)); }
+    case 'payadj': { const p = $('#pay'); p.textContent = Math.max(0, +p.textContent + +el.dataset.v); return; }
+    case 'exh': { const x = inst(iid); return act(() => { setCard(iid, { ex: !x.ex }); if (x.z === 'leader' && !x.ex) log(`${seatName(iid.split('-')[0])} uses ${def(x).n}’s action`); }); }
+    case 'deploy': { const sid = iid.split('-')[0]; const need = BY[inst(iid).c]?.b?.c || 0; if (resCount(sid).all < need) toast(`You control ${resCount(sid).all} resources and need ${need}. Deploying anyway.`); return act(() => deployLeader(iid)); }
+    case 'adj': { const x = inst(iid), k = el.dataset.k, nv = Math.max(k === 'mp' || k === 'mh' ? -20 : 0, (x[k] || 0) + +el.dataset.v); return act(() => { if (k === 'd' && x.z === 'base') { damage(iid, +el.dataset.v); } else setCard(iid, { [k]: nv }); if (k === 'd' && x.z !== 'base' && nv >= stats(iid).h) toast(`${def(x).n} has lethal damage. Click Defeat to remove it.`); }); }
+    case 'elimheal': { const b = baseOf(v); if (b) act(() => { damage(b, -5); log(`${seatName(v)} made the elimination and heals 5`); }); return; }
+    case 'heal5': return act(() => { damage(iid, -5); log(`${seatName(iid.split('-')[0])} heals 5`); });
+    case 'dmg5': return act(() => { damage(iid, 5); log(`${seatName(iid.split('-')[0])}’s base takes 5`); });
+    case 'defeat': UI.sel = null; return act(() => defeat(iid));
+    case 'attack': UI.mode = { kind: 'attack', iid }; toast('Now click the unit or base to attack'); return schedule();
+    case 'capture': UI.mode = { kind: 'capture', iid }; return schedule();
+    case 'reattach': UI.mode = { kind: 'attach', iid }; return schedule();
+    case 'rescue': { const d = def(inst(iid)); return act(() => { moveTo(iid, (d.ar || ['Ground'])[0].toLowerCase(), { ex: true }); log(`${d.n} is rescued`); }); }
+    case 'control': { const to = $('#ctrlto').value; return act(() => { setCard(iid, { ctrl: to === iid.split('-')[0] ? null : to }); log(`${seatName(to)} takes control of ${cname(iid)}`); }); }
+    case 'to-hand': case 'to-discard': case 'to-resource': case 'to-ground': case 'to-space': case 'to-deck': case 'to-deckb': {
+      const z = a.slice(3); const n = cname(iid), sid = iid.split('-')[0], from = inst(iid).z;
+      return act(() => { if (z === 'deck' || z === 'deckb') moveTo(iid, 'deck', { bottom: z === 'deckb' }); else moveTo(iid, z, { ex: false }); const hid = from === 'hand' && z === 'resource' || from === 'deck' && z === 'hand'; log(`${seatName(sid)}: ${hid ? 'a card' : n} ${from} → ${z === 'deckb' ? 'bottom of deck' : z === 'deck' ? 'top of deck' : z}`); if (z !== 'ground' && z !== 'space') UI.sel = null; });
+    }
+    // modal actions
+    case 'm-show': UI.sel = el.dataset.i; mclose(); return schedule();
+    case 'm-draw': act(() => { draw(el.dataset.s, 1); log(`${seatName(el.dataset.s)} draws 1`); }); return mclose();
+    case 'm-drawn': { const n = +$('#nn').value || 1; act(() => { draw(el.dataset.s, n); log(`${seatName(el.dataset.s)} draws ${n}`); }); return mclose(); }
+    case 'm-look': { const sid = el.dataset.s, n = +$('#nn').value || 3; log(`${seatName(sid)} looks at the top ${n} cards`); return listModal(`Top ${n} of your deck`, sid, (GAME.seats[sid].deck || []).slice(0, n), PILE_ACTS); }
+    case 'm-search': { const sid = el.dataset.s; log(`${seatName(sid)} searches their deck`); return listModal('Search your deck', sid, [...(GAME.seats[sid].deck || [])].sort((x, y) => def(inst(x)).n.localeCompare(def(inst(y)).n)), PILE_ACTS, 'Shuffle afterwards if the card says so.'); }
+    case 'm-shuffle': act(() => { sp(el.dataset.s, { deck: shuffle([...(GAME.seats[el.dataset.s].deck || [])]) }); log(`${seatName(el.dataset.s)} shuffles their deck`); }); return mclose();
+    case 'm-mill': { const sid = el.dataset.s, t = (GAME.seats[sid].deck || [])[0]; if (t) act(() => { moveTo(t, 'discard'); log(`${seatName(sid)} discards ${cname(t)} from the top of their deck`); }); return mclose(); }
+    case 'm-restop': { const sid = el.dataset.s, t = (GAME.seats[sid].deck || [])[0]; if (t) act(() => { moveTo(t, 'resource'); log(`${seatName(sid)} resources the top card of their deck`); }); return mclose(); }
+    case 'm-planbot': act(() => { moveTo(el.dataset.i, 'deck', { bottom: true }); log(`${seatName(el.dataset.i.split('-')[0])} puts a card on the bottom of their deck`); }); return mclose();
+    case 'm-hand': case 'm-ground': case 'm-space': case 'm-resource': case 'm-discard': case 'm-top': case 'm-bottom': case 'm-exh': {
+      const i = el.dataset.i, z = a.slice(2), n = cname(i), sid = i.split('-')[0], from = inst(i).z;
+      act(() => { if (z === 'exh') setCard(i, { ex: !inst(i).ex }); else if (z === 'top' || z === 'bottom') moveTo(i, 'deck', { bottom: z === 'bottom' }); else moveTo(i, z, { ex: z === 'resource' ? false : undefined }); if (z !== 'exh') log(`${seatName(sid)}: ${from === 'deck' && (z === 'hand' || z === 'top' || z === 'bottom' || z === 'resource') ? 'a card' : n} ${from} → ${z}`); });
+      el.closest('.it')?.remove(); return;
+    }
+    case 'm-tok': { const n = Math.max(1, Math.min(10, +$('#tn').value || 1)); act(() => createToken(v, el.dataset.k, n, $('#tex').checked)); return mclose(); }
+    case 'm-tokc': { const n = Math.max(1, Math.min(10, +$('#tn').value || 1)); const cu = { n: $('#tcn').value.trim().slice(0, 40) || 'Token', p: +$('#tcp').value || 0, h: +$('#tch').value || 1, ar: [$('#tca').value], t: 'Token Unit' }; act(() => createToken(v, 'custom', n, $('#tex').checked, cu)); return mclose(); }
+    case 'm-force': act(() => { const f = !GAME.seats[v].force; sp(v, { force: f }); log(`${seatName(v)} ${f ? 'gains' : 'uses'} the Force`); }); return tokenModal();
+    case 'm-cred': act(() => sp(v, { credits: Math.max(0, (GAME.seats[v].credits || 0) + +el.dataset.v) })); return setTimeout(tokenModal, 30);
+    case 'm-resolve': { const ap = +$('#ap').value || 0, dp = +($('#dp')?.value || 0), ow = !!$('#ow')?.checked; act(() => resolveAttack(el.dataset.a, el.dataset.t, ap, dp, ow)); UI.sel = null; return mclose(); }
+    // decks
+    case 'edeck': UI.deck = el.dataset.d; UI.dq = ''; return render();
+    case 'import': {
+      const r = await parseDeck($('#imp').value); const nm = $('#impname').value.trim(); if (nm) r.name = nm;
+      if (!r.leaders.length && !r.cards.length) { $('#impmsg').innerHTML = `<p class="err">Couldn’t read any cards. ${r.missing.slice(0, 5).map(esc).join('; ')}</p>`; return; }
+      const d = { id: 'd' + rid(10), name: r.name, leaders: r.leaders.slice(0, 2), base: r.base, cards: r.cards }; await Decks.save(d); UI.deck = d.id; render();
+      if (r.missing.length) toast(`Imported. ${r.missing.length} lines weren’t recognised: ${r.missing.slice(0, 4).join('; ')}`, 8000); else toast('Deck imported'); return;
+    }
+    case 'newdeck': { const d = { id: 'd' + rid(10), name: 'New deck', leaders: [], base: null, cards: [] }; await Decks.save(d); UI.deck = d.id; return render(); }
+    case 'savedeck': { const d = Decks.get(UI.deck); d.name = $('#dname').value.trim() || d.name; await Decks.save(d); toast('Saved'); return render(); }
+    case 'copydeck': { const s = Decks.get(UI.deck); const d = { id: 'd' + rid(10), name: s.name + ' (copy)', leaders: [...s.leaders], base: s.base, cards: [...s.cards] }; await Decks.save(d); UI.deck = d.id; return render(); }
+    case 'deldeck': { if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Click again to delete'; return; } await Decks.del(UI.deck); UI.deck = null; return render(); }
+    case 'exportdeck': { const t = deckText(Decks.get(UI.deck)); try { await navigator.clipboard.writeText(t); toast('Deck list copied'); } catch { modal(`<h3>Deck list</h3><textarea readonly>${esc(t)}</textarea>`); } return; }
+    case 'testdeck': ls.set('ts-lastdeck', UI.deck); VIEW = 'solo'; return render();
+    case 'rmcard': case 'rmlead': case 'rmbase': { const d = Decks.get(UI.deck), c = el.dataset.c; if (a === 'rmcard') d.cards.splice(d.cards.indexOf(c), 1); if (a === 'rmlead') d.leaders = d.leaders.filter(x => x !== c); if (a === 'rmbase') d.base = null; d.name = $('#dname')?.value || d.name; await Decks.save(d); return render(); }
+    case 'addcard': { const d = Decks.get(UI.deck), c = BY[el.dataset.c]; d.name = $('#dname')?.value || d.name; if (c.t === 'Leader') { if (d.leaders.length >= 2) return toast('Remove a leader first'); d.leaders.push(c.id); } else if (c.t === 'Base') d.base = c.id; else d.cards.push(c.id); await Decks.save(d); return render(); }
+    case 'dsearch': UI.dq = $('#dq').value; $('#dres').innerHTML = deckSearchRes(Decks.get(UI.deck)); return;
+    case 'showc': { const c = BY[el.dataset.c]; if (!c) return; const t = $('#cdet'); if (t) t.innerHTML = cardDetailHTML(c); else modal(cardDetailHTML(c)); return; }
+    case 'csearch': UI.q = $('#cq').value; UI.ft = $('#cft').value; UI.fa = $('#cfa').value; UI.page = 0; return render();
+    case 'cnext': UI.page++; return render();
+    case 'arttoggle': UI.art = !UI.art; ls.set('ts-art', UI.art); el.textContent = UI.art ? 'Card art: on' : 'Card art: off'; if (VIEW === 'table') schedule(); else render(); return;
+    case 'cprev': UI.page--; return render();
+  }
+}
+document.addEventListener('change', e => { if (e.target.id === 'viewas' && GAME) { GAME.view = e.target.value; UI.sel = null; schedule(); } });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.id === 'cq') { e.preventDefault(); $('[data-act="csearch"]')?.click(); }
+  if (e.key === 'Enter' && e.target.id === 'dq') { e.preventDefault(); $('[data-act="dsearch"]')?.click(); }
+  if (e.key === 'Escape') { if (!$('#modal').hidden) mclose(); else if (UI.mode) { UI.mode = null; schedule(); } }
+});
+// drag and drop on the table
+let DRAG = null;
+document.addEventListener('dragstart', e => { const el = e.target.closest?.('[data-i]'); if (!el || !GAME) return; DRAG = el.dataset.i; e.dataTransfer.setData('text/plain', DRAG); e.dataTransfer.effectAllowed = 'move'; });
+document.addEventListener('dragover', e => { if (!DRAG) return; const z = e.target.closest('[data-drop],.cd[data-i]'); if (z) { e.preventDefault(); document.querySelectorAll('.drop').forEach(x => x.classList.remove('drop')); z.classList.add('drop'); } });
+document.addEventListener('dragend', () => { DRAG = null; document.querySelectorAll('.drop').forEach(x => x.classList.remove('drop')); });
+document.addEventListener('drop', e => {
+  if (!DRAG || !GAME) return; e.preventDefault(); const iid = DRAG; DRAG = null; document.querySelectorAll('.drop').forEach(x => x.classList.remove('drop'));
+  const x = inst(iid); if (!x) return; const d = def(x); const owner = iid.split('-')[0];
+  const onCard = e.target.closest('.cd[data-i]');
+  if (onCard && onCard.dataset.i !== iid) { const t = inst(onCard.dataset.i); if (t && (d.t === 'Upgrade') && ['ground', 'space', 'base'].includes(t.z)) return act(() => attach(iid, onCard.dataset.i)); }
+  const z = e.target.closest('[data-drop]'); if (!z) return; const zone = z.dataset.drop, seat = z.dataset.seat; const n = cname(iid), from = x.z;
+  act(() => {
+    if (zone === 'ground' || zone === 'space') { if (x.z === 'leader') return deployLeader(iid); moveTo(iid, zone, { ctrl: seat, ex: ['ground', 'space'].includes(from) ? x.ex : from === 'hand' }); }
+    else if (zone === 'deck') moveTo(iid, 'deck'); else moveTo(iid, zone);
+    const hid = (from === 'hand' && zone === 'resource') || (from === 'deck'); log(`${seatName(owner)}: ${hid ? 'a card' : n} ${from} → ${zone === 'deck' ? 'top of deck' : zone}${seat !== owner && ['ground', 'space'].includes(zone) ? ' (' + seatName(seat) + ' controls it)' : ''}`);
+  });
+});
+
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (WEB && h.startsWith('join-')) { if (!GAME) { UI.joinCode = h.slice(5).toUpperCase().replace(/[^A-Z0-9]/g, ''); VIEW = 'play'; render(); } return; } if (['play', 'solo', 'decks', 'cards', 'rules'].includes(h) && h !== VIEW) { closeGame(); VIEW = h; render(); } else if (h.startsWith('table-') && DB && (!GAME || GAME.id !== h.slice(6))) { GAME_RETURN = 'play'; openGame(h.slice(6)); } });
+// hot reload: keep a Playtester game across a new version
+window.claude?.hot?.snapshot?.(() => GAME?.local ? { solo: GAME.store.docs, view: GAME.view } : { v: VIEW });
+
+document.addEventListener('error', e => { if (e.target?.tagName === 'IMG') e.target.remove(); }, true);
+// ---------- boot ----------
+(async function boot() {
+  try { await loadData(); } catch (e) { $('#main').innerHTML = `<p class="loading err">Couldn’t load the card database: ${esc(e.message)}</p>`; return; }
+  const ab = $('#artbtn'); if (ab) ab.textContent = UI.art ? 'Card art: on' : 'Card art: off';
+  const h = location.hash.slice(1); if (h.startsWith('join-')) UI.joinCode = h.slice(5).toUpperCase().replace(/[^A-Z0-9]/g, ''); VIEW = ['play', 'solo', 'decks', 'cards', 'rules'].includes(h) ? h : 'play'; render();
+  await initPlatform(); await Decks.init(); watchLobbies();
+  const restore = async data => {
+    if (data?.solo) { const st = new LocalStore(); st.docs = data.solo; GAME_RETURN = 'solo'; await openGame('solo', st); if (data.view) GAME.view = data.view; return; }
+    if (h.startsWith('table-') && DB) { GAME_RETURN = 'play'; openGame(h.slice(6)); return; }
+    render();
+  };
+  if (window.claude?.hot?.ready) window.claude.hot.ready(restore); else restore(window.claude?.hot?.data);
+})();
+}

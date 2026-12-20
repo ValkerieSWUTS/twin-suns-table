@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twin Suns Table</title>
+<meta name="claude:search" content="A free online table for playing Star Wars: Unlimited in the Twin Suns multiplayer format, for 2 to 4 players or solo deck testing. Players create or join a table, import a deck, and move cards between hand, resources, ground and space arenas with damage, shields, experience and the initiative, blast and plan counters. Dark desert-dusk game table with text-rendered cards, like EDHLAB or a card game simulator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand"><span class="suns" aria-hidden="true"><i></i><i></i></span><b>Twin Suns Table</b></div>
+  <nav id="nav">
+    <button data-nav="play" class="on">Play</button>
+    <button data-nav="solo">Playtester</button>
+    <button data-nav="decks">My Decks</button>
+    <button data-nav="cards">Cards</button>
+    <button data-nav="rules">Rules</button>
+  </nav>
+  <span id="status" class="muted"></span><button class="sm" id="artbtn" data-act="arttoggle" style="background:transparent;color:#e9dcc6;border-color:#5a4566">Card art: on</button>
+</header>
+<main id="main"><p class="loading">Loading the card database…</p></main>
+<div id="wall" aria-hidden="true"></div>
+<div id="zoom" hidden></div>
+<div id="modal" hidden></div>
+<div id="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
