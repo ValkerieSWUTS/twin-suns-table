@@ -879,8 +879,8 @@ function watchLobbies() {
 function viewSolo() {
   return `<div class="page">${hero('Playtester', 'Goldfish your deck or set up a full 3 or 4 seat Twin Suns table and play every seat yourself. Undo is on.')}
   <div class="card"><div class="row"><label>Your deck<select id="sdeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label>
-  <label>Dummy opponents<select id="sn"><option value="0">None (goldfish)</option><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option></select></label>
-  <label>Their decks<select id="sdd">${deckOptions(SAMPLES[1]?.id)}</select></label>
+  <label>Dummy opponents<select id="sn">${[['0', 'None (goldfish)'], ['1', '1'], ['2', '2'], ['3', '3']].map(([v, t]) => `<option value="${v}" ${String(ls.get('ts-sn', 2)) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+  ${[0, 1, 2].map(i => `<label class="sdd" data-n="${i}" ${i >= ls.get('ts-sn', 2) ? 'hidden' : ''}>Dummy ${i + 1} deck<select id="sdd${i}">${deckOptions(ls.get('ts-sdd', [])[i] || SAMPLES[1]?.id)}</select></label>`).join('')}
   <label>Dummies played by<select id="sai">${[['normal', 'AI: Normal'], ['hard', 'AI: Hard'], ['easy', 'AI: Easy'], ['off', 'Me (manual)']].map(([k, t]) => `<option value="${k}" ${ls.get('ts-ai', 'normal') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
   <p class="muted">With the AI on, each dummy sets up, mulligans, resources, plays cards, attacks, deploys its leader and claims counters on its own. Like Force Table’s bot, it weighs every move it can make and takes the best one, without long-term planning. It applies keywords (Sentinel, Raid, Overwhelm, Saboteur, Shielded, Restore, Ambush, Grit, Hidden) and common damage, draw, heal and defeat text. Other card text shows in the log for you to handle. Pick “Me (manual)” to play their turns yourself by switching the seat you’re acting as.</p>
   <p><button class="pri" data-act="solo">Start playtest</button></p></div></div>`;
@@ -1132,7 +1132,7 @@ async function handle(a, el, e) {
     case 'create': { const dk = $('#tdeck').value; ls.set('ts-lastdeck', dk); if (WEB) { saveName(); return netCreate($('#tname').value.trim(), +$('#tmax').value, dk); } return createTable($('#tname').value.trim(), +$('#tmax').value, dk); }
     case 'join': { const dk = $(`[data-jd="${el.dataset.g}"]`).value; ls.set('ts-lastdeck', dk); return joinTable(el.dataset.g, dk); }
     case 'open': GAME_RETURN = 'play'; return openGame(el.dataset.g);
-    case 'solo': { const dk = $('#sdeck').value; ls.set('ts-lastdeck', dk); const n = +$('#sn').value; const ai = $('#sai').value; ls.set('ts-ai', ai); return startSolo(dk, Array(n).fill($('#sdd').value), ai); }
+    case 'solo': { const dk = $('#sdeck').value; ls.set('ts-lastdeck', dk); const n = +$('#sn').value; const ai = $('#sai').value; ls.set('ts-ai', ai); const dd = [0, 1, 2].map(i => $('#sdd' + i).value); ls.set('ts-sn', n); ls.set('ts-sdd', dd); return startSolo(dk, dd.slice(0, n), ai); }
     case 'aipause': { AI.paused = !AI.paused; toast(AI.paused ? 'AI paused. You can act for the dummies yourself.' : 'AI resumed'); schedule(); aiTick(); return; }
     case 'aispeed': { const sp2 = ls.get('ts-aispeed', 900); const nx = sp2 > 1200 ? 400 : sp2 > 600 ? 1500 : 900; ls.set('ts-aispeed', nx); toast(`AI speed: ${nx === 400 ? 'fast' : nx === 900 ? 'normal' : 'slow'}`); schedule(); return; }
     case 'start': return startGame();
@@ -1217,7 +1217,7 @@ async function handle(a, el, e) {
     case 'cprev': UI.page--; return render();
   }
 }
-document.addEventListener('change', e => { if (e.target.id === 'viewas' && GAME) { GAME.view = e.target.value; UI.sel = null; schedule(); } });
+document.addEventListener('change', e => { if (e.target.id === 'sn') { const n = +e.target.value; ls.set('ts-sn', n); document.querySelectorAll('.sdd').forEach(l => l.hidden = +l.dataset.n >= n); return; } if (e.target.id === 'viewas' && GAME) { GAME.view = e.target.value; UI.sel = null; schedule(); } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'cq') { e.preventDefault(); $('[data-act="csearch"]')?.click(); }
   if (e.key === 'Enter' && e.target.id === 'dq') { e.preventDefault(); $('[data-act="dsearch"]')?.click(); }

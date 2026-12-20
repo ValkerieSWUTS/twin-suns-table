@@ -147,3 +147,4 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut)}
 #zoom{position:fixed;z-index:60;pointer-events:none;border-radius:12px;box-shadow:0 14px 40px #0009;overflow:hidden}
 #zoom.p{width:215px;aspect-ratio:200/279}#zoom.l{width:300px;aspect-ratio:279/200}
 #zoom>.spr{display:block;width:100%;height:100%;background-repeat:no-repeat}
+.sdd[hidden]{display:none}
