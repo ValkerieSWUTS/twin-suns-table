@@ -428,7 +428,7 @@ function moveTo(iid, z, opts = {}) {
   if (leaving || (from === 'ground' || from === 'space') && z === 'leader') detachAll(iid);
 }
 function detachAll(iid) {
-  for (const u of attachedTo(iid)) moveTo(u.iid, 'discard');
+  for (const u of attachedTo(iid)) { if (BY[u.x.c]?.t === 'Leader') { setCard(u.iid, { z: 'leader', side: 'L', at: null, ex: true, pil: false, d: 0, sh: 0, xp: 0, mp: 0, mh: 0, ctrl: null, k: nk() }); log(`${BY[u.x.c].n} (leader pilot) is defeated and returns to the leader zone`); } else moveTo(u.iid, 'discard'); }
   for (const c of capturedBy(iid)) { const d = def(c.x); moveTo(c.iid, (d.ar || ['Ground'])[0].toLowerCase(), { ex: true }); log(`${d.n} is rescued`); }
 }
 function defeat(iid) {
@@ -547,6 +547,29 @@ function attachPilot(iid, veh) {
   log(`${cname(iid)} pilots ${cname(veh)} (+${pi.up[0]}/+${pi.up[1]})`);
 }
 function payRes(sid, n) { const rr = readyRes(sid).slice(0, n); if (rr.length) { const cards = {}; for (const r of rr) cards[r] = { ex: true }; sp(sid, { cards }); } return rr.length; }
+// Leaders that can deploy as a pilot upgrade on a vehicle ("Deploy this leader as an upgrade…", or Poe Dameron's Action)
+function leaderPilot(c) {
+  if (!c || c.t !== 'Leader') return null;
+  if (/Deploy this leader as an upgrade/.test(c.ax || '')) return { kind: 'epic', need: c.b?.c || +((c.ax || '').match(/control (\d+)/) || [])[1] || 0, up: c.up || [0, 0] };
+  if (/Flip this leader and attach him as an upgrade/.test(c.tx || '')) return { kind: 'action', cost: +((c.tx || '').match(/\{cost_(\d+)\}/) || [])[1] || 0, up: c.up || [0, 0] };
+  return null;
+}
+function whenUpgrade(c) { const m = (c.b?.tx || '').match(/When deployed as an upgrade:([^\n]*)/); return m ? m[1].trim() : null; }
+function deployLeaderPilot(iid, veh, auto) {
+  const x = inst(iid), c = BY[x.c], sid = iid.split('-')[0], lp = leaderPilot(c);
+  setCard(iid, { side: 'U', z: 'up', at: veh, ex: false, pil: true, mp: lp.up[0], mh: lp.up[1], ...(lp.kind === 'epic' ? { epic: true } : {}), k: nk() });
+  log(`${seatName(sid)} deploys ${c.n} as a pilot on ${cname(veh)} (+${lp.up[0]}/+${lp.up[1]}). It is now a leader unit.`);
+  const w = whenUpgrade(c); if (!w) return;
+  if (/Create 2 TIE Fighter tokens/.test(w)) { createToken(sid, 'tie', 2); return; }
+  if (/ready a resource/.test(w)) { // Han Solo: for each friendly unit or upgrade with an odd cost
+    const n = allCards().filter(o => ctrlOf(o) === sid && ['ground', 'space', 'up'].includes(o.x.z) && !o.x.tok && BY[o.x.c]?.t !== 'Leader' && (BY[o.x.c]?.c || 0) % 2 === 1).length;
+    const ex = zoneList(sid, 'resource').filter(r => inst(r).ex).slice(0, n); if (ex.length) { const cards = {}; for (const r of ex) cards[r] = { ex: false }; sp(sid, { cards }); }
+    log(`When deployed as an upgrade: ${n} friendly odd-cost card${n === 1 ? '' : 's'}, so ${ex.length} resource${ex.length === 1 ? '' : 's'} readied`); return;
+  }
+  if (auto && /Shield token to a unit in a different arena/.test(w)) { const ar = inst(veh).z; const u = unitsOf(sid).filter(u => u.x.z !== ar).sort((a, b) => unitVal(b.iid) - unitVal(a.iid))[0]; if (u) { setCard(u.iid, { sh: (inst(u.iid).sh || 0) + 1 }); log(`When deployed as an upgrade: ${cname(u.iid)} gets a Shield`); } return; }
+  if (auto && /Deal up to 4 damage divided/.test(w)) { const fx = { k: 'dmgunit', n: 4 }; const pl = planFx(sid, fx); if (pl) applyFx(sid, fx, pl, c.n); return; }
+  log(`↳ When deployed as an upgrade: ${w} (resolve this by hand)`);
+}
 function createToken(sid, kind, n = 1, ex = true, cu) {
   const s = GAME.seats[sid]; let t = s.tok || 0; const cards = {};
   for (let i = 0; i < n; i++) { const iid = `${sid}-t${(t++).toString(36)}`; const ar = (cu?.ar || TOKENS[kind]?.ar || ['Ground'])[0].toLowerCase(); cards[iid] = { tok: kind, z: ar, ex, k: nk(), d: 0, ...(cu ? { cu } : {}) }; }
@@ -777,6 +800,10 @@ function moves(sid) {
   for (const l of zoneList(sid, 'leader')) {
     const x = inst(l), c = BY[x.c]; if (!c?.b || x.side === 'U' || x.epic) continue;
     if (resCount(sid).all >= (c.b.c || 0)) out.push({ kind: 'deploy', iid: l, v: (c.b.p || 0) + (c.b.h || 0) * 0.7 + 4 });
+    const lp = leaderPilot(c), vs = lp && pilotTargets(sid);
+    if (lp && vs.length && (lp.kind === 'epic' ? resCount(sid).all >= lp.need : !x.ex && ready >= lp.cost)) {
+      const tgt = vs.sort((p, q) => (unitVal(q) + (inst(q).ex ? 0 : 1)) - (unitVal(p) + (inst(p).ex ? 0 : 1)))[0]; const w = whenUpgrade(c) || '';
+      out.push({ kind: 'ldpilot', iid: l, t: tgt, cost: lp.kind === 'epic' ? 0 : lp.cost, v: (lp.up[0] + lp.up[1] * 0.7) * 1.25 + 4 + (inst(tgt).ex ? 0 : 0.6) + (/TIE Fighter|damage|Shield|ready/.test(w) ? 2.5 : 0) }); }
   }
   return out;
 }
@@ -814,6 +841,7 @@ function aiAct(sid) {
   } else if (best.kind === 'attack') {
     doAttack(sid, best.a, best.t, best.sim);
   } else if (best.kind === 'deploy') { deployLeader(best.iid); }
+  else if (best.kind === 'ldpilot') { pay(best.cost); deployLeaderPilot(best.iid, best.t, true); }
   AI.wait = true; later(() => { withSeat(sid, () => { aiElimHeal(sid); endTurn(sid); }); AI.wait = false; aiTick(); });
 }
 function aiFinish(sid) {
@@ -859,7 +887,7 @@ function aiTick() {
   AI.timer = setTimeout(() => { AI.timer = 0; if (!GAME || AI.paused) return; const mm = GAME.meta; if (mm.phase !== m.phase || (mm.phase === 'action' && mm.active !== sid)) return aiTick(); withSeat(sid, job); aiTick(); }, ls.get('ts-aispeed', 900));
 }
 
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
 
 // ---------- views ----------
 let VIEW = 'play';
@@ -1057,7 +1085,7 @@ function renderTable() {
   const opps = vi >= 0 ? [...o.slice(vi + 1), ...o.slice(0, vi)] : o.filter(s => s !== v);
   const side = $('.table .side'); const chatVal = $('#chat')?.value || ''; const scroll = window.scrollY;
   const keepSide = side && UI.keepSide;
-  m.innerHTML = `<div class="table"><div class="tmain">${UI.mode ? `<div class="center" style="border-color:var(--sun)"><b>${UI.mode.kind === 'attack' ? 'Attack: click the unit or base to attack' : UI.mode.kind === 'attach' ? 'Attach: click a unit or base' : UI.mode.kind === 'capture' ? 'Capture: click the unit that captures it' : UI.mode.kind === 'pilot' ? 'Piloting: click a friendly vehicle without a pilot' : ''}</b><button data-act="cancelmode">Cancel</button></div>` : ''}
+  m.innerHTML = `<div class="table"><div class="tmain">${UI.mode ? `<div class="center" style="border-color:var(--sun)"><b>${UI.mode.kind === 'attack' ? 'Attack: click the unit or base to attack' : UI.mode.kind === 'attach' ? 'Attach: click a unit or base' : UI.mode.kind === 'capture' ? 'Capture: click the unit that captures it' : ['pilot', 'ldpilot'].includes(UI.mode.kind) ? 'Piloting: click a friendly vehicle without a pilot' : ''}</b><button data-act="cancelmode">Cancel</button></div>` : ''}
   <div class="opps">${opps.filter(s => GAME.seats[s]).map(s => boardHTML(s)).join('')}</div>${centerHTML()}${v && GAME.seats[v] ? boardHTML(v, true) : ''}</div>
   <aside class="side">${voiceHTML()}<div class="detail" id="det">${detailHTML()}</div>${logHTML()}</aside></div>`;
   const ch = $('#chat'); if (ch) ch.value = chatVal; window.scrollTo(0, scroll);
@@ -1079,7 +1107,7 @@ function detailHTML() {
   const ctl = (lab, k, v) => `<span class="ctl">${lab}<button class="sm" data-act="adj" data-k="${k}" data-v="-1">−</button><b>${esc(v || 0)}</b><button class="sm" data-act="adj" data-k="${k}" data-v="1">+</button></span>`;
   const a = [];
   if (x.z === 'hand') { const pen = penalty(sid, d); const cost = (d.c || 0) + pen; a.push(`<span class="ctl">Pay<button class="sm" data-act="payadj" data-v="-1">−</button><b id="pay">${cost}</b><button class="sm" data-act="payadj" data-v="1">+</button></span>`, B('play', `Play${pen ? ' (incl. +' + pen + ' aspect)' : ''}`), ...(pilotInfo(d) ? [B('pilot', `Play as pilot (${pilotCost(sid, d)})`, pilotTargets(sid).length ? '' : 'disabled title="No friendly vehicle without a pilot"')] : []), B('to-resource', 'Resource'), B('to-discard', 'Discard'), B('to-deck', 'Top of deck'), B('to-deckb', 'Bottom of deck'), B('to-ground', 'Put in ground'), B('to-space', 'Put in space')); }
-  if (x.z === 'leader') { a.push(B('exh', x.ex ? 'Ready' : 'Exhaust (use action)')); if (!x.epic) a.push(B('deploy', `Deploy (${BY[x.c]?.b?.c ?? '?'} resources)`)); else a.push('<span class="muted">Epic action used</span>'); }
+  if (x.z === 'leader') { a.push(B('exh', x.ex ? 'Ready' : 'Exhaust (use action)')); if (!x.epic) a.push(B('deploy', `Deploy as unit (${BY[x.c]?.b?.c ?? '?'} resources)`)); const lp = leaderPilot(BY[x.c]); if (lp && (lp.kind === 'action' ? !x.ex : !x.epic)) a.push(B('ldpilot', lp.kind === 'epic' ? `Deploy as pilot upgrade on a vehicle (${lp.need} resources)` : `Attach as pilot on a vehicle (pay ${lp.cost}, exhaust)`, pilotTargets(sid).length ? '' : 'disabled title="No friendly vehicle without a pilot"')); if (x.epic) a.push('<span class="muted">Epic action used</span>'); }
   if (['ground', 'space'].includes(x.z)) {
     a.push(B('exh', x.ex ? 'Ready' : 'Exhaust'), B('attack', 'Attack…', x.ex ? 'disabled' : ''), ctl('Damage', 'd', x.d), ctl('Shield', 'sh', x.sh), ctl('Exp', 'xp', x.xp), ctl('Power', 'mp', x.mp), ctl('HP', 'mh', x.mh), B('defeat', 'Defeat'), B('to-hand', 'Return to hand'), B('to-deck', 'Top of deck'), B('to-deckb', 'Bottom of deck'), B('capture', 'Captured by…'), B(x.z === 'ground' ? 'to-space' : 'to-ground', x.z === 'ground' ? 'Move to space' : 'Move to ground'));
     if (!x.tok) a.push(B('to-resource', 'Resource it'));
@@ -1177,6 +1205,10 @@ function clickCard(iid) {
     const md = UI.mode;
     if (md.kind === 'attack' && iid !== md.iid && (['ground', 'space', 'base'].includes(x.z))) { UI.mode = null; attackModal(md.iid, iid); return; }
     if (md.kind === 'attach' && ['ground', 'space', 'base'].includes(x.z) && iid !== md.iid) { act(() => attach(md.iid, iid)); if (md.paid) log(`(${md.paid.trim()})`); UI.mode = null; UI.sel = md.iid; schedule(); return; }
+    if (md.kind === 'ldpilot' && iid !== md.iid) {
+      if (!canPilot(iid)) { toast('Pick a friendly vehicle without a pilot'); return; }
+      act(() => { deployLeaderPilot(md.iid, iid, false); if (md.paid) log(`(paid ${md.paid})`); }); UI.mode = null; UI.sel = iid; schedule(); return;
+    }
     if (md.kind === 'pilot' && iid !== md.iid) {
       if (!canPilot(iid)) { toast('Pick a friendly vehicle without a pilot'); return; }
       act(() => { attachPilot(md.iid, iid); if (md.paid) log(`(paid ${md.paid} for Piloting)`); }); UI.mode = null; UI.sel = md.iid; schedule(); return;
@@ -1219,6 +1251,9 @@ async function handle(a, el, e) {
     case 'disc': { const sid = el.dataset.s; return listModal(`${seatName(sid)}’s discard pile`, sid, zoneList(sid, 'discard').reverse(), mine(sid) ? PILE_ACTS.filter(p => p[0] !== 'discard') : []); }
     case 'mclose': return mclose();
     // card detail actions
+    case 'ldpilot': { const sid = iid.split('-')[0], lp = leaderPilot(BY[inst(iid).c]); if (!pilotTargets(sid).length) return toast('No friendly vehicle without a pilot');
+      let paid = 0; if (lp.kind === 'epic') { if (resCount(sid).all < lp.need) toast(`You control ${resCount(sid).all} resources and need ${lp.need}. Deploying anyway.`); } else { paid = payRes(sid, lp.cost); }
+      UI.sel = null; UI.mode = { kind: 'ldpilot', iid, paid }; toast('Click a friendly vehicle without a pilot'); return schedule(); }
     case 'pilot': { const sid = iid.split('-')[0], n = pilotCost(sid, def(inst(iid))); if (!pilotTargets(sid).length) return toast('No friendly vehicle without a pilot'); const got = payRes(sid, n); if (got < n) toast(`Only ${got} ready resources, so ${n - got} weren’t paid`); UI.sel = null; UI.mode = { kind: 'pilot', iid, paid: got }; toast('Click a friendly vehicle without a pilot'); return schedule(); }
     case 'play': { const pay = +($('#pay')?.textContent || 0); UI.sel = null; return act(() => playCard(iid, pay)); }
     case 'payadj': { const p = $('#pay'); p.textContent = Math.max(0, +p.textContent + +el.dataset.v); return; }
