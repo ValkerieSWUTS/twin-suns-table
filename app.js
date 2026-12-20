@@ -40,7 +40,7 @@ async function loadData() {
     loadJSON('cards.json', n => { const l = $('.loading'); if (l) l.textContent = `Loading the card database… ${Math.round(n / 1024)} KB`; }),
     loadJSON('samples.json'), loadJSON('art.json').catch(() => null)]);
   ARTMAP = art; CARDS = cards; for (const c of cards) { BY[c.id] = c; (IDX[norm(c.n) + '|' + norm(c.s)] ||= []).push(c); (IDX[norm(c.n)] ||= []).push(c); }
-  BONUS = samp.bonus || {}; SAMPLES = samp.decks.map(d => ({ ...d, id: 'sample-' + norm(d.name).replace(/ /g, '-'), sample: true }));
+  BONUS = samp.bonus || {}; for (const c of cards) if (c.up && c.t === 'Upgrade' && !BONUS[c.id]) BONUS[c.id] = c.up; SAMPLES = samp.decks.map(d => ({ ...d, id: 'sample-' + norm(d.name).replace(/ /g, '-'), sample: true }));
 }
 async function loadPrintings() { if (!PRINT) { try { PRINT = await loadJSON('printings.json'); } catch { PRINT = {}; } } return PRINT; }
 const setKey = (s, n) => `${String(s).toUpperCase()}_${String(parseInt(n, 10)).padStart(3, '0')}`;
@@ -408,7 +408,7 @@ let K = 0; const nk = () => Date.now() * 10 + (K++ % 10);
 
 function cname(iid) { const x = inst(iid); if (!x) return '?'; const d = def(x); return d.n + (d.s ? ', ' + d.s : ''); }
 function setCard(iid, patch) { const sid = iid.split('-')[0]; sp(sid, { cards: { [iid]: patch } }); }
-function reset() { return { d: 0, sh: 0, xp: 0, ex: false, ctrl: null, at: null }; }
+function reset() { return { d: 0, sh: 0, xp: 0, ex: false, ctrl: null, at: null, pil: false }; }
 function moveTo(iid, z, opts = {}) {
   const sid = iid.split('-')[0], s = GAME.seats[sid], x = s.cards[iid]; if (!x) return;
   const from = x.z, d = def(x);
@@ -417,6 +417,7 @@ function moveTo(iid, z, opts = {}) {
   let patch = { z, k: nk() };
   if (['hand', 'discard', 'deck', 'resource', 'leader'].includes(z)) Object.assign(patch, reset(), { mp: x.c && BONUS[x.c] && BY[x.c]?.t === 'Upgrade' ? BONUS[x.c][0] : 0, mh: x.c && BONUS[x.c] && BY[x.c]?.t === 'Upgrade' ? BONUS[x.c][1] : 0 });
   if (z === 'resource') patch.ex = !!opts.ex;
+  if (x.pil && z !== 'up') Object.assign(patch, { pil: false, mp: 0, mh: 0 });
   if (['ground', 'space'].includes(z)) { patch.at = null; if (opts.ctrl !== undefined) patch.ctrl = opts.ctrl === sid ? null : opts.ctrl; if (opts.ex !== undefined) patch.ex = opts.ex; }
   if (z === 'up') { patch.at = opts.at; }
   if (z === 'captured') { Object.assign(patch, reset(), { at: opts.at }); }
@@ -524,6 +525,28 @@ function attach(up, target) {
   if (tx.z === 'base') { moveTo(up, 'up', { at: target }); log(`${cname(up)} is attached to ${seatName(tsid)}’s base`); return; }
   moveTo(up, 'up', { at: target }); log(`${cname(up)} is attached to ${cname(target)}`);
 }
+// ---- Piloting: play a pilot unit as an upgrade on a friendly vehicle that has no pilot ----
+function pilotInfo(c) {
+  if (!c || !hasKw(c, 'Piloting')) return null;
+  const m = ((c.ax || '') + '\n' + (c.tx || '')).match(/Piloting \[(?:\{cost_(\d+)\})?((?:\{\w+\})*)\]/); if (!m) return null;
+  const as = [...m[2].matchAll(/\{(\w+)\}/g)].map(x => ASPI[x[1]]).filter(Boolean);
+  return { c: +(m[1] || 0), as, up: c.up || [0, 0] };
+}
+function pilotCost(sid, c) { const pi = pilotInfo(c); return pi ? pi.c + penalty(sid, { as: pi.as }) : null; }
+function isPilotOn(o) { if (o.x.pil) return true; const d = def(o.x); return d.t === 'Upgrade' && (d.tr || []).includes('Pilot'); }
+function pilotSlots(iid) { return /^Millennium Falcon$/.test(def(inst(iid)).n || '') ? 2 : 1; }
+function canPilot(iid) {
+  const x = inst(iid); if (!x || !['ground', 'space'].includes(x.z)) return false;
+  const d = def(x); if (!(d.tr || []).includes('Vehicle') || x.tok && !(d.tr || []).includes('Vehicle')) return false;
+  return attachedTo(iid).filter(isPilotOn).length < pilotSlots(iid);
+}
+function pilotTargets(sid) { return allCards().filter(o => ['ground', 'space'].includes(o.x.z) && ctrlOf(o) === sid && canPilot(o.iid)).map(o => o.iid); }
+function attachPilot(iid, veh) {
+  const c = def(inst(iid)), pi = pilotInfo(c) || { up: [0, 0] };
+  moveTo(iid, 'up', { at: veh }); setCard(iid, { pil: true, mp: pi.up[0], mh: pi.up[1] });
+  log(`${cname(iid)} pilots ${cname(veh)} (+${pi.up[0]}/+${pi.up[1]})`);
+}
+function payRes(sid, n) { const rr = readyRes(sid).slice(0, n); if (rr.length) { const cards = {}; for (const r of rr) cards[r] = { ex: true }; sp(sid, { cards }); } return rr.length; }
 function createToken(sid, kind, n = 1, ex = true, cu) {
   const s = GAME.seats[sid]; let t = s.tok || 0; const cards = {};
   for (let i = 0; i < n; i++) { const iid = `${sid}-t${(t++).toString(36)}`; const ar = (cu?.ar || TOKENS[kind]?.ar || ['Ground'])[0].toLowerCase(); cards[iid] = { tok: kind, z: ar, ex, k: nk(), d: 0, ...(cu ? { cu } : {}) }; }
@@ -730,17 +753,22 @@ function doAttack(sid, a, t, sim) {
 function moves(sid) {
   const out = [], s = GAME.seats[sid], ready = readyRes(sid).length, lvl = aiLevel();
   for (const iid of zoneList(sid, 'hand')) {
-    const x = inst(iid), c = def(x), cost = costOf(sid, c); if (cost > ready) continue;
-    if (c.t === 'Unit') {
+    const x = inst(iid), c = def(x), cost = costOf(sid, c), ok = cost <= ready;
+    if (ok && c.t === 'Unit') {
       const fx = whenPlayed(c), fp = planFx(sid, fx);
       let v = cardVal(c) + cost * 0.6 + (fp ? fp.v : 0);
       out.push({ kind: 'unit', iid, cost, fx, fp, v, amb: hasKw(c, 'Ambush') });
-    } else if (c.t === 'Upgrade') {
+    } else if (ok && c.t === 'Upgrade') {
       const b = BONUS[x.c] || ((c.tx || '').match(/gets \+(\d+)\/\+(\d+)/) || []).slice(1).map(Number); if (!b || !b.length || !(b[0] + b[1])) continue;
       const mine = unitsOf(sid).filter(u => !u.x.tok || true); if (!mine.length) continue;
       const tgt = mine.sort((p, q) => (unitVal(q.iid) + (q.x.ex ? 0 : 1)) - (unitVal(p.iid) + (p.x.ex ? 0 : 1)))[0];
       out.push({ kind: 'upgrade', iid, cost, t: tgt.iid, b, v: (b[0] + b[1] * 0.7) * 1.2 + cost * 0.4 + (tgt.x.ex ? 0 : 0.5) });
-    } else if (c.t === 'Event' && lvl !== 'easy') {
+    }
+    const pi = c.t === 'Unit' && pilotInfo(c);
+    if (pi) { const pc = pilotCost(sid, c), vs = pilotTargets(sid); if (pc <= ready && vs.length) {
+      const tgt = vs.sort((p, q) => (unitVal(q) + (inst(q).ex ? 0 : 1)) - (unitVal(p) + (inst(p).ex ? 0 : 1)))[0];
+      out.push({ kind: 'pilot', iid, cost: pc, t: tgt, v: (pi.up[0] + pi.up[1] * 0.7) * 1.25 + pc * 0.5 + (inst(tgt).ex ? 0 : 0.6) }); } }
+    if (ok && c.t === 'Event' && lvl !== 'easy') {
       const fx = effectOf(c.tx), fp = planFx(sid, fx); if (!fp || fp.v < cost * 0.8) continue;
       out.push({ kind: 'event', iid, cost, fx, fp, v: fp.v + cost * 0.3 });
     }
@@ -779,6 +807,8 @@ function aiAct(sid) {
     else if (/When Played/.test(c.tx || '') && !best.fx) log(`↳ ${nm}: resolve its When Played text by hand if it matters.`);
   } else if (best.kind === 'upgrade') {
     pay(best.cost); moveTo(best.iid, 'up', { at: best.t }); setCard(best.iid, { mp: best.b[0], mh: best.b[1] }); log(`${seatName(sid)} plays ${nm} on ${cname(best.t)} paying ${best.cost}`);
+  } else if (best.kind === 'pilot') {
+    pay(best.cost); attachPilot(best.iid, best.t); log(`${seatName(sid)} paid ${best.cost} for Piloting`);
   } else if (best.kind === 'event') {
     pay(best.cost); moveTo(best.iid, 'discard'); log(`${seatName(sid)} plays event ${nm} paying ${best.cost}`); applyFx(sid, best.fx, best.fp, nm);
   } else if (best.kind === 'attack') {
@@ -829,7 +859,7 @@ function aiTick() {
   AI.timer = setTimeout(() => { AI.timer = 0; if (!GAME || AI.paused) return; const mm = GAME.meta; if (mm.phase !== m.phase || (mm.phase === 'action' && mm.active !== sid)) return aiTick(); withSeat(sid, job); aiTick(); }, ls.get('ts-aispeed', 900));
 }
 
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
 
 // ---------- views ----------
 let VIEW = 'play';
@@ -1027,7 +1057,7 @@ function renderTable() {
   const opps = vi >= 0 ? [...o.slice(vi + 1), ...o.slice(0, vi)] : o.filter(s => s !== v);
   const side = $('.table .side'); const chatVal = $('#chat')?.value || ''; const scroll = window.scrollY;
   const keepSide = side && UI.keepSide;
-  m.innerHTML = `<div class="table"><div class="tmain">${UI.mode ? `<div class="center" style="border-color:var(--sun)"><b>${UI.mode.kind === 'attack' ? 'Attack: click the unit or base to attack' : UI.mode.kind === 'attach' ? 'Attach: click a unit or base' : UI.mode.kind === 'capture' ? 'Capture: click the unit that captures it' : ''}</b><button data-act="cancelmode">Cancel</button></div>` : ''}
+  m.innerHTML = `<div class="table"><div class="tmain">${UI.mode ? `<div class="center" style="border-color:var(--sun)"><b>${UI.mode.kind === 'attack' ? 'Attack: click the unit or base to attack' : UI.mode.kind === 'attach' ? 'Attach: click a unit or base' : UI.mode.kind === 'capture' ? 'Capture: click the unit that captures it' : UI.mode.kind === 'pilot' ? 'Piloting: click a friendly vehicle without a pilot' : ''}</b><button data-act="cancelmode">Cancel</button></div>` : ''}
   <div class="opps">${opps.filter(s => GAME.seats[s]).map(s => boardHTML(s)).join('')}</div>${centerHTML()}${v && GAME.seats[v] ? boardHTML(v, true) : ''}</div>
   <aside class="side">${voiceHTML()}<div class="detail" id="det">${detailHTML()}</div>${logHTML()}</aside></div>`;
   const ch = $('#chat'); if (ch) ch.value = chatVal; window.scrollTo(0, scroll);
@@ -1048,7 +1078,7 @@ function detailHTML() {
   const B = (a, t, extra = '') => `<button class="sm" data-act="${a}" ${extra}>${t}</button>`;
   const ctl = (lab, k, v) => `<span class="ctl">${lab}<button class="sm" data-act="adj" data-k="${k}" data-v="-1">−</button><b>${esc(v || 0)}</b><button class="sm" data-act="adj" data-k="${k}" data-v="1">+</button></span>`;
   const a = [];
-  if (x.z === 'hand') { const pen = penalty(sid, d); const cost = (d.c || 0) + pen; a.push(`<span class="ctl">Pay<button class="sm" data-act="payadj" data-v="-1">−</button><b id="pay">${cost}</b><button class="sm" data-act="payadj" data-v="1">+</button></span>`, B('play', `Play${pen ? ' (incl. +' + pen + ' aspect)' : ''}`), B('to-resource', 'Resource'), B('to-discard', 'Discard'), B('to-deck', 'Top of deck'), B('to-deckb', 'Bottom of deck'), B('to-ground', 'Put in ground'), B('to-space', 'Put in space')); }
+  if (x.z === 'hand') { const pen = penalty(sid, d); const cost = (d.c || 0) + pen; a.push(`<span class="ctl">Pay<button class="sm" data-act="payadj" data-v="-1">−</button><b id="pay">${cost}</b><button class="sm" data-act="payadj" data-v="1">+</button></span>`, B('play', `Play${pen ? ' (incl. +' + pen + ' aspect)' : ''}`), ...(pilotInfo(d) ? [B('pilot', `Play as pilot (${pilotCost(sid, d)})`, pilotTargets(sid).length ? '' : 'disabled title="No friendly vehicle without a pilot"')] : []), B('to-resource', 'Resource'), B('to-discard', 'Discard'), B('to-deck', 'Top of deck'), B('to-deckb', 'Bottom of deck'), B('to-ground', 'Put in ground'), B('to-space', 'Put in space')); }
   if (x.z === 'leader') { a.push(B('exh', x.ex ? 'Ready' : 'Exhaust (use action)')); if (!x.epic) a.push(B('deploy', `Deploy (${BY[x.c]?.b?.c ?? '?'} resources)`)); else a.push('<span class="muted">Epic action used</span>'); }
   if (['ground', 'space'].includes(x.z)) {
     a.push(B('exh', x.ex ? 'Ready' : 'Exhaust'), B('attack', 'Attack…', x.ex ? 'disabled' : ''), ctl('Damage', 'd', x.d), ctl('Shield', 'sh', x.sh), ctl('Exp', 'xp', x.xp), ctl('Power', 'mp', x.mp), ctl('HP', 'mh', x.mh), B('defeat', 'Defeat'), B('to-hand', 'Return to hand'), B('to-deck', 'Top of deck'), B('to-deckb', 'Bottom of deck'), B('capture', 'Captured by…'), B(x.z === 'ground' ? 'to-space' : 'to-ground', x.z === 'ground' ? 'Move to space' : 'Move to ground'));
@@ -1089,13 +1119,43 @@ function tokenModal() {
   <div class="row"><input id="tcn" placeholder="Custom token name" value="Mandalorian"><input id="tcp" type="number" value="2" style="width:70px" aria-label="Power"><input id="tch" type="number" value="2" style="width:70px" aria-label="HP"><select id="tca"><option>Ground</option><option>Space</option></select><button data-act="m-tokc">Create custom</button></div>
   <div class="row"><button data-act="m-force">${GAME.seats[v].force ? 'Lose' : 'Gain'} the Force</button><span class="ctl">Credits<button class="sm" data-act="m-cred" data-v="-1">−</button><b>${esc(GAME.seats[v].credits || 0)}</b><button class="sm" data-act="m-cred" data-v="1">+</button></span></div>`);
 }
+function whyIllegal(a, t) {
+  const ax = inst(a), tx = inst(t), ad = def(ax), me = ctrlOf({ sid: a.split('-')[0], x: ax });
+  const tsid = tx.z === 'base' ? t.split('-')[0] : ctrlOf({ sid: t.split('-')[0], x: tx });
+  if (tsid === me) return 'That card is yours.';
+  if (tx.z !== 'base' && tx.z !== ax.z) return `Units can only attack units in the same arena (${ax.z}) or a base.`;
+  if (tx.z !== 'base' && hiddenNow(tx)) return `${cname(t)} has Hidden and can’t be attacked this round.`;
+  const sent = unitsOf(tsid).filter(u => u.x.z === ax.z && !hiddenNow(u.x) && hasKw(def(u.x), 'Sentinel'));
+  if (sent.length && !hasKw(ad, 'Saboteur')) return `Sentinel: ${sent.map(u => cname(u.iid)).join(', ')} must be attacked first in the ${ax.z} arena.`;
+  return null;
+}
 function attackModal(a, t) {
-  const sa = stats(a), tx = inst(t), tbase = tx.z === 'base'; const st = tbase ? null : stats(t);
-  const ow = (def(inst(a)).kw || []).includes('Overwhelm');
+  const ax = inst(a), ad = def(ax), tx = inst(t), tbase = tx.z === 'base'; const st = tbase ? null : stats(t);
+  const sim = simAttack(a, t), sa = stats(a);
+  const raid = kwNum(ad, 'Raid'), grit = hasKw(ad, 'Grit') ? ax.d || 0 : 0, restore = kwNum(ad, 'Restore'), sab = hasKw(ad, 'Saboteur');
+  const ow = hasKw(ad, 'Overwhelm'), bad = whyIllegal(a, t);
+  const lines = [`Power ${sa.p}`];
+  if (raid) lines.push(`Raid ${raid}: +${raid} power for this attack`);
+  if (grit) lines.push(`Grit: +${grit} for its damage`);
+  if (restore) lines.push(`Restore ${restore}: heals your base by ${restore}`);
+  if (sab) lines.push(`Saboteur: ignores Sentinel${!tbase && tx.sh ? ' and defeats the defender’s Shields' : ''}`);
+  if (ow) lines.push('Overwhelm: excess damage goes to the defender’s base');
+  if (!tbase && tx.sh && !sab) lines.push(`Defender has ${tx.sh} Shield${tx.sh > 1 ? 's' : ''}: the first damage is prevented`);
+  const tgrit = !tbase && hasKw(def(tx), 'Grit') && tx.d ? ` (incl. Grit +${tx.d})` : '';
   modal(`<h3>${esc(cname(a))} attacks ${tbase ? esc(seatName(t.split('-')[0])) + '’s base' : esc(cname(t))}</h3>
-  <p class="muted">Check the keywords and effects (Raid, Saboteur, Sentinel, Grit and so on) and adjust the numbers before resolving.</p>
-  <div class="row"><label>Attacker deals<input id="ap" type="number" value="${sa.p}" style="width:90px"></label>${tbase ? '' : `<label>Defender deals back<input id="dp" type="number" value="${st.p}" style="width:90px"></label><label class="row" style="display:flex"><input id="ow" type="checkbox" ${ow ? 'checked' : ''}> Overwhelm</label>`}</div>
-  <div class="row"><button class="pri" data-act="m-resolve" data-a="${esc(a)}" data-t="${esc(t)}">Resolve attack</button></div>`);
+  ${bad ? `<p class="warn" id="atkwarn">⚠ ${esc(bad)}</p>` : ''}
+  <ul class="kwl">${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>
+  <div class="row"><label>Attacker deals<input id="ap" type="number" value="${sim.ap}" style="width:90px"></label>${tbase ? '' : `<label>Defender deals back${esc(tgrit)}<input id="dp" type="number" value="${sim.dp}" style="width:90px"></label><label class="row" style="display:flex"><input id="ow" type="checkbox" ${ow ? 'checked' : ''}> Overwhelm</label>`}</div>
+  <div class="row">${restore ? `<label>Restore (heal your base)<input id="rs" type="number" value="${restore}" style="width:70px"></label>` : ''}${!tbase && sab ? `<label class="row" style="display:flex"><input id="sab" type="checkbox" ${tx.sh ? 'checked' : ''}> Saboteur: defeat Shields</label>` : ''}</div>
+  <p class="muted">Numbers are filled in from the keywords. Adjust them for other card text before resolving.</p>
+  <div class="row"><button class="pri" data-act="m-resolve" data-a="${esc(a)}" data-t="${esc(t)}">${bad ? 'Attack anyway' : 'Resolve attack'}</button></div>`);
+}
+function humanAttack(a, t, ap, dp, ow, rs, sab) {
+  const ax = inst(a), me = ctrlOf({ sid: a.split('-')[0], x: ax });
+  if (sab && inst(t)?.sh) { setCard(t, { sh: 0 }); log(`Saboteur: ${cname(t)} loses its Shields`); }
+  const raid = kwNum(def(ax), 'Raid'); if (raid) log(`Raid ${raid}: ${cname(a)} gets +${raid} power for this attack`);
+  resolveAttack(a, t, ap, dp, ow);
+  if (rs > 0) { const b = baseOf(me); const d = inst(b)?.d || 0; setCard(b, { d: Math.max(0, d - rs) }); log(`Restore ${rs}: ${seatName(me)} heals ${Math.min(rs, d)} from their base`); }
 }
 
 // ---------- events ----------
@@ -1117,6 +1177,10 @@ function clickCard(iid) {
     const md = UI.mode;
     if (md.kind === 'attack' && iid !== md.iid && (['ground', 'space', 'base'].includes(x.z))) { UI.mode = null; attackModal(md.iid, iid); return; }
     if (md.kind === 'attach' && ['ground', 'space', 'base'].includes(x.z) && iid !== md.iid) { act(() => attach(md.iid, iid)); if (md.paid) log(`(${md.paid.trim()})`); UI.mode = null; UI.sel = md.iid; schedule(); return; }
+    if (md.kind === 'pilot' && iid !== md.iid) {
+      if (!canPilot(iid)) { toast('Pick a friendly vehicle without a pilot'); return; }
+      act(() => { attachPilot(md.iid, iid); if (md.paid) log(`(paid ${md.paid} for Piloting)`); }); UI.mode = null; UI.sel = md.iid; schedule(); return;
+    }
     if (md.kind === 'capture' && ['ground', 'space'].includes(x.z) && iid !== md.iid) { act(() => { const n = cname(md.iid); moveTo(md.iid, 'captured', { at: iid }); log(`${n} is captured by ${cname(iid)}`); }); UI.mode = null; schedule(); return; }
   }
   UI.sel = UI.sel === iid ? null : iid; schedule();
@@ -1155,6 +1219,7 @@ async function handle(a, el, e) {
     case 'disc': { const sid = el.dataset.s; return listModal(`${seatName(sid)}’s discard pile`, sid, zoneList(sid, 'discard').reverse(), mine(sid) ? PILE_ACTS.filter(p => p[0] !== 'discard') : []); }
     case 'mclose': return mclose();
     // card detail actions
+    case 'pilot': { const sid = iid.split('-')[0], n = pilotCost(sid, def(inst(iid))); if (!pilotTargets(sid).length) return toast('No friendly vehicle without a pilot'); const got = payRes(sid, n); if (got < n) toast(`Only ${got} ready resources, so ${n - got} weren’t paid`); UI.sel = null; UI.mode = { kind: 'pilot', iid, paid: got }; toast('Click a friendly vehicle without a pilot'); return schedule(); }
     case 'play': { const pay = +($('#pay')?.textContent || 0); UI.sel = null; return act(() => playCard(iid, pay)); }
     case 'payadj': { const p = $('#pay'); p.textContent = Math.max(0, +p.textContent + +el.dataset.v); return; }
     case 'exh': { const x = inst(iid); return act(() => { setCard(iid, { ex: !x.ex }); if (x.z === 'leader' && !x.ex) log(`${seatName(iid.split('-')[0])} uses ${def(x).n}’s action`); }); }
@@ -1192,7 +1257,7 @@ async function handle(a, el, e) {
     case 'm-tokc': { const n = Math.max(1, Math.min(10, +$('#tn').value || 1)); const cu = { n: $('#tcn').value.trim().slice(0, 40) || 'Token', p: +$('#tcp').value || 0, h: +$('#tch').value || 1, ar: [$('#tca').value], t: 'Token Unit' }; act(() => createToken(v, 'custom', n, $('#tex').checked, cu)); return mclose(); }
     case 'm-force': act(() => { const f = !GAME.seats[v].force; sp(v, { force: f }); log(`${seatName(v)} ${f ? 'gains' : 'uses'} the Force`); }); return tokenModal();
     case 'm-cred': act(() => sp(v, { credits: Math.max(0, (GAME.seats[v].credits || 0) + +el.dataset.v) })); return setTimeout(tokenModal, 30);
-    case 'm-resolve': { const ap = +$('#ap').value || 0, dp = +($('#dp')?.value || 0), ow = !!$('#ow')?.checked; act(() => resolveAttack(el.dataset.a, el.dataset.t, ap, dp, ow)); UI.sel = null; return mclose(); }
+    case 'm-resolve': { const ap = +$('#ap').value || 0, dp = +($('#dp')?.value || 0), ow = !!$('#ow')?.checked, rs = +($('#rs')?.value || 0), sab = !!$('#sab')?.checked; act(() => humanAttack(el.dataset.a, el.dataset.t, ap, dp, ow, rs, sab)); UI.sel = null; return mclose(); }
     // decks
     case 'edeck': UI.deck = el.dataset.d; UI.dq = ''; return render();
     case 'import': {
