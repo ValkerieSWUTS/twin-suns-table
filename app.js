@@ -814,6 +814,7 @@ const NUMW = { a: 1, an: 1, two: 2, three: 3 };
 const num = s => NUMW[String(s).toLowerCase()] ?? (+String(s).replace(/\D/g, '') || 1);
 function readFx(body) {
   body = String(body || '').replace(/\u2011/g, '-');
+  const mv = readMove(body); if (mv) return mv;
   const cap = readCapture(body); if (cap) return cap;
   const res = readRescue(body); if (res) return res;
   for (const f of FX2) { const m = body.match(f.re); if (!m) continue;
@@ -863,7 +864,7 @@ function fxTargets(e, sid, src, ctx) {
 }
 function fxLabel(e) {
   if (!e) return '';
-  const L = { dmg: `Deal ${e.n} damage`, dmgself: `Deal ${e.n} damage to this unit`, dmgbase: `Deal ${e.n} damage to ${e.who === 'each enemy' || e.who === 'each' ? 'each enemy base' : 'a base'}`, defeatn: 'Defeat it', defeat: 'Defeat it', capture: e.multi ? `Capture up to ${e.multi.max === 99 ? 'any number' : e.multi.max}${e.multi.total ? ` (total ${e.multi.total} or less HP)` : ''}` : 'Capture it', rescue: `Rescue a captured card${e.drawAfter ? ` (then draw ${e.drawAfter})` : ''}`, draw: `Draw ${e.n}`, heal: `Heal ${e.n} from your base`,
+  const L = { dmg: `Deal ${e.n} damage`, dmgself: `Deal ${e.n} damage to this unit`, dmgbase: `Deal ${e.n} damage to ${e.who === 'each enemy' || e.who === 'each' ? 'each enemy base' : 'a base'}`, defeatn: 'Defeat it', defeat: 'Defeat it', capture: e.multi ? `Capture up to ${e.multi.max === 99 ? 'any number' : e.multi.max}${e.multi.total ? ` (total ${e.multi.total} or less HP)` : ''}` : 'Capture it', moveup: 'Move an upgrade (drag it onto a glowing unit)', rescue: `Rescue a captured card${e.drawAfter ? ` (then draw ${e.drawAfter})` : ''}`, draw: `Draw ${e.n}`, heal: `Heal ${e.n} from your base`,
     healunit: `Heal ${e.n}`, healself: `Heal ${e.n} from this unit`, shield: 'Give a Shield', shieldself: 'Shield this unit', exp: `Give ${e.n} Experience`, expself: `Give this unit ${e.n} Experience`, exhaust: 'Exhaust it', ready: 'Ready it', readyres: `Ready ${e.n} resource${e.n > 1 ? 's' : ''}`,
     buff: `Give ${e.bp >= 0 ? '+' : ''}${e.bp}/${e.bh >= 0 ? '+' : ''}${e.bh} this phase`, bounce: 'Return it to hand', token: `Create ${e.n} ${TOKENS[e.kind]?.n || 'token'}${e.n > 1 ? 's' : ''}` };
   return L[e.k] || e.k;
@@ -955,6 +956,54 @@ function aiCapture(sid, e, src) {
   while (picked.length < max) { const ts = captureTargets(e, sid, src, { captor, picked }).filter(t => ctrlOf({ sid: t.split('-')[0], x: inst(t) }) !== sid || e.w.includes('friendly')); if (!ts.length) break; picked.push(ts.sort((a, b) => unitVal(b) - unitVal(a))[0]); }
   return picked.length ? { captor, picked } : null;
 }
+// ---- moving upgrades (and Pilot units/leaders) between units ----
+function readMove(body) {
+  if (/attach a friendly Pilot unit or upgrade to this unit/i.test(body)) return { k: 'moveup', txt: 'Attach a friendly Pilot to this unit', dest: 'self', pilotOnly: true, friendly: true, fromPlay: true };
+  const m = body.match(/(take control of )?an? ((?:friendly |non-Pilot |token )*)upgrade on (?:a|this|a friendly) unit (?:and )?(?:attach it )?to (?:another|a different) eligible ((?:friendly |Vehicle )*)unit( controlled by the same player)?/i)
+    || body.match(/attach an? ((?:friendly |non-Pilot |token )*)upgrade on (a friendly unit|a unit|this unit) to (?:another|a different) eligible ((?:friendly |Vehicle )*)unit( controlled by the same player)?/i);
+  if (!m) return null;
+  const all = m[0].toLowerCase();
+  return { k: 'moveup', txt: m[0], takeCtl: /take control/.test(all), friendly: /friendly upgrade/.test(all), onFriendly: /on a friendly unit/.test(all), onSelf: /on this unit/.test(all), nonPilot: /non-pilot/.test(all), token: /token upgrade/.test(all),
+    destFriendly: /eligible (?:friendly )/.test(all), destVehicle: /eligible (?:friendly )?vehicle/.test(all), sameCtl: /controlled by the same player/.test(all) };
+}
+const inPlayUnit = iid => ['ground', 'space'].includes(inst(iid)?.z);
+const hostCtl = up => { const h = inst(up)?.at; const hx = h && inst(h); return hx ? ctrlOf({ sid: h.split('-')[0], x: hx }) : null; };
+function moveSources(e, sid, src) {
+  const out = allCards().filter(o => o.x.z === 'up' && inPlayUnit(o.x.at)).filter(o => {
+    const d = def(o.x), pil = isPilotOn(o);
+    if (e.pilotOnly && !pil) return false; if (e.nonPilot && pil) return false; if (e.token && !o.x.tok) return false;
+    if (e.friendly && ctrlOf(o) !== sid && hostCtl(o.iid) !== sid) return false;
+    if (e.onFriendly && hostCtl(o.iid) !== sid) return false; if (e.onSelf && o.x.at !== src) return false;
+    if (e.dest === 'self' && o.x.at === src) return false;
+    return true; }).map(o => o.iid);
+  if (e.fromPlay) out.push(...unitsOf(sid).filter(u => u.iid !== src && (def(u.x).tr || []).includes('Pilot') && !u.x.tok).map(u => u.iid));
+  return out;
+}
+function moveDests(e, sid, up, src) {
+  const x = inst(up); if (!x) return []; const pil = isPilotOn({ x }) || x.z !== 'up';
+  if (e.dest === 'self') return canPilot(src) || !pil ? [src] : [];
+  const host = x.at, hc = hostCtl(up);
+  return allCards().filter(o => ['ground', 'space'].includes(o.x.z) && o.iid !== host && o.iid !== up).filter(o => {
+    const c = ctrlOf(o), d = def(o.x);
+    if (e.destFriendly && c !== sid) return false; if (e.sameCtl && c !== hc) return false;
+    if (e.destVehicle && !(d.tr || []).includes('Vehicle')) return false;
+    if (pil && !canPilot(o.iid)) return false; return true; }).map(o => o.iid);
+}
+// move an attached card (upgrade, Pilot unit or leader pilot) — or, for Corvus, a Pilot unit in play — onto another unit
+function moveUpgrade(up, target, opts = {}) {
+  const x = inst(up), tx = inst(target); if (!x || !tx || !['ground', 'space'].includes(tx.z)) return false;
+  const name = cname(up), d = def(x);
+  if (x.z !== 'up') { // a Pilot unit in play becomes a pilot upgrade (its upgrades are defeated, damage removed)
+    const pi = pilotInfo(BY[x.c]) || { up: BY[x.c]?.up || [0, 0] }; detachAll(up);
+    setCard(up, { z: 'up', at: target, pil: true, d: 0, sh: 0, xp: 0, ex: false, ctrl: null, mp: pi.up[0], mh: pi.up[1], k: nk() });
+    log(`${name} is attached to ${cname(target)} as a pilot (+${pi.up[0]}/+${pi.up[1]})`); return true;
+  }
+  const from = x.at; const patch = { at: target, k: nk() };
+  if (opts.takeCtl) { patch.ctrl = opts.takeCtl === up.split('-')[0] ? null : opts.takeCtl; }
+  setCard(up, patch); log(`${name} moves from ${cname(from)} to ${cname(target)}${opts.takeCtl ? ` (now controlled by ${seatName(opts.takeCtl)})` : ''}`);
+  later(() => { for (const i of [from, target]) { const ix = inst(i); if (ix && ['ground', 'space'].includes(ix.z) && stats(i).rem <= 0) defeat(i); } });
+  return true;
+}
 // ---- the queue ----
 function pendingTrigs() { return Object.entries(GAME?.meta?.trig || {}).filter(([, t]) => t).sort((a, b) => a[1].k - b[1].k).map(([id, t]) => ({ id, ...t })); }
 function fire(list, sid) {
@@ -979,6 +1028,9 @@ function aiResolveTrig(tr) {
   const sid = tr.s, body = tr.body.replace(/^You may /i, ''); const e = readFx(body);
   if (!e || /^If /i.test(tr.body) && !/^If you do/i.test(tr.body)) { log(`↳ ${tr.n} (${tr.lab}): ${tr.body.slice(0, 140)} — not automated, skipped`); return; }
   if (e.k === 'capture') { if (e.check) { log(`↳ ${tr.n} (${tr.lab}): capture condition not automated, skipped`); return; } const pl = aiCapture(sid, e, tr.src); if (!pl) { log(`↳ ${tr.n} (${tr.lab}): nothing to capture`); return; } e.captorIid = pl.captor; return applyFx2(sid, e, pl.picked, tr.n, tr.src); }
+  if (e.k === 'moveup') { const srcs = moveSources(e, sid, tr.src).filter(u => ctrlOf({ sid: u.split('-')[0], x: inst(u) }) === sid || hostCtl(u) === sid); let best = null;
+    for (const u of srcs) for (const t of moveDests(e, sid, u, tr.src)) { if (ctrlOf({ sid: t.split('-')[0], x: inst(t) }) !== sid) continue; const v = unitVal(t) - (inst(u).z === 'up' && inst(u).at ? unitVal(inst(u).at) : 2) + (inst(t).ex ? 0 : 1); if (!best || v > best.v) best = { u, t, v }; }
+    if (!best || best.v <= 0) { log(`↳ ${tr.n} (${tr.lab}): no upgrade worth moving`); return; } moveUpgrade(best.u, best.t, e.takeCtl ? { takeCtl: sid } : {}); return; }
   if (e.k === 'rescue') { e.srcCtl = tr.srcCtl; const ts = rescueTargets(e, sid, tr.src).filter(t => t.split('-')[0] === sid); const best = ts.sort((a, b) => cardVal(def(inst(b))) - cardVal(def(inst(a))))[0]; if (!best || (e.drawAfter && cardVal(def(inst(best))) < 4)) { log(`↳ ${tr.n} (${tr.lab}): ${seatName(sid)} declines to rescue`); return; } return applyFx2(sid, e, best, tr.n, tr.src); }
   if (needsTarget(e) || (e.k === 'dmgbase' && e.who === 'a')) {
     const ts = fxTargets(e, sid, tr.src); if (!ts.length) return;
@@ -1154,7 +1206,7 @@ function aiTick() {
   AI.timer = setTimeout(() => { AI.timer = 0; if (!GAME || AI.paused) return; const mm = GAME.meta; if (mm.phase !== m.phase || (mm.phase === 'action' && mm.active !== sid)) return aiTick(); withSeat(sid, job); aiTick(); }, ls.get('ts-aispeed', 900));
 }
 
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
 
 // ---------- views ----------
 let VIEW = 'play';
@@ -1354,7 +1406,7 @@ function renderTable() {
   const opps = vi >= 0 ? [...o.slice(vi + 1), ...o.slice(0, vi)] : o.filter(s => s !== v);
   const side = $('.table .side'); const chatVal = $('#chat')?.value || ''; const scroll = window.scrollY;
   const keepSide = side && UI.keepSide;
-  m.innerHTML = `<div class="table"><div class="tmain">${UI.mode ? `<div class="center" style="border-color:var(--sun)"><b>${UI.mode.kind === 'attack' ? 'Attack: click the unit or base to attack' : UI.mode.kind === 'attach' ? 'Attach: click a unit or base' : UI.mode.kind === 'capture' ? 'Capture: click the unit that captures it' : ['pilot', 'ldpilot'].includes(UI.mode.kind) ? 'Piloting: click a friendly vehicle without a pilot' : UI.mode.kind === 'trig' ? (UI.mode.captor ? 'Click the glowing unit(s) to capture' : 'Choose a target: click a glowing card or base') : ''}</b><button data-act="cancelmode">Cancel</button></div>` : ''}
+  m.innerHTML = `<div class="table"><div class="tmain">${UI.mode ? `<div class="center" style="border-color:var(--sun)"><b>${UI.mode.kind === 'attack' ? 'Attack: click the unit or base to attack' : UI.mode.kind === 'attach' ? 'Attach: click a unit or base' : UI.mode.kind === 'capture' ? 'Capture: click the unit that captures it' : ['pilot', 'ldpilot'].includes(UI.mode.kind) ? 'Piloting: click a friendly vehicle without a pilot' : UI.mode.kind === 'trigmove' ? 'Move an upgrade: drag a glowing upgrade onto a green unit' : UI.mode.kind === 'trig' ? (UI.mode.captor ? 'Click the glowing unit(s) to capture' : 'Choose a target: click a glowing card or base') : ''}</b><button data-act="cancelmode">Cancel</button></div>` : ''}
   ${trigHTML()}<div class="opps">${opps.filter(s => GAME.seats[s]).map(s => boardHTML(s)).join('')}</div>${centerHTML()}${v && GAME.seats[v] ? boardHTML(v, true) : ''}</div>
   <aside class="side">${voiceHTML()}<div class="detail" id="det">${detailHTML()}</div>${logHTML()}</aside></div>`;
   const ch = $('#chat'); if (ch) ch.value = chatVal; window.scrollTo(0, scroll);
@@ -1463,6 +1515,7 @@ function trigHTML() {
   let btn = '';
   if (me) {
     if (tr.lab === 'Ambush') btn = B('trig-amb', 'Ready it and attack', 'class="pri sm"');
+    else if (e?.k === 'moveup') btn = B('trig-move', 'Move an upgrade: drag it onto a glowing unit', moveSources(e, tr.s, tr.src).length ? 'class="pri sm"' : 'disabled title="No upgrade can move"');
     else if (e && (needsTarget(e) || (e.k === 'dmgbase' && e.who === 'a'))) btn = B('trig-pick', `Choose target: ${esc(fxLabel(e))}`, tg.length ? 'class="pri sm"' : 'disabled title="No valid target"');
     else if (e) btn = B('trig-apply', `Apply: ${esc(fxLabel(e))}${e.each ? ' (each)' : ''}`, 'class="pri sm"');
     const capt = e?.k === 'capture' ? capCaptor(e, tr.src, cx) : null;
@@ -1481,6 +1534,8 @@ function decorate() {
   const md = UI.mode; let arrow = null; const now = Date.now();
   if (md?.kind === 'attack' && inst(md.iid)) { add(md.iid, 'glow-src'); targets(md.iid).forEach(t => add(t, 'glow-ok')); arrow = { a: md.iid, mouse: true }; }
   if (md?.kind === 'trig') { const tr = pendingTrigs().find(x => x.id === md.id); if (tr) { fxTargets(trigFx(tr), tr.s, tr.src, md).forEach(t => add(t, 'glow-trig')); add(tr.src, 'glow-src'); if (md.captor) add(md.captor, 'glow-src'); (md.picked || []).forEach(t => add(t, 'glow-tgt')); } }
+  if (md?.kind === 'trigmove') { const tr = pendingTrigs().find(x => x.id === md.id); if (tr) { const e = trigFx(tr); add(tr.src, 'glow-src'); if (md.pick) { add(md.pick, 'glow-tgt'); moveDests(e, tr.s, md.pick, tr.src).forEach(t => add(t, 'glow-ok')); } else moveSources(e, tr.s, tr.src).forEach(t => add(t, 'glow-trig')); } }
+  if (DRAG && UI.dragDests) UI.dragDests.forEach(t => add(t, 'glow-ok'));
   if (['pilot', 'ldpilot'].includes(md?.kind)) pilotTargets(md.iid.split('-')[0]).forEach(t => add(t, 'glow-ok'));
   if (md?.kind === 'attach') allCards().filter(o => ['ground', 'space'].includes(o.x.z)).forEach(o => add(o.iid, 'glow-ok'));
   const pt = pendingTrigs()[0]; if (pt && !md && inst(pt.src)) add(pt.src, 'glow-src');
@@ -1522,6 +1577,12 @@ function clickCard(iid) {
     const md = UI.mode;
     if (md.kind === 'attack' && iid !== md.iid && (['ground', 'space', 'base'].includes(x.z))) { UI.mode = null; attackModal(md.iid, iid); return; }
     if (md.kind === 'attach' && ['ground', 'space', 'base'].includes(x.z) && iid !== md.iid) { act(() => { attach(md.iid, iid); const us = md.iid.split('-')[0]; fireFor(md.iid, 'When Played', us); playWatch(us, 'upgrade', md.iid); }); if (md.paid) log(`(${md.paid.trim()})`); UI.mode = null; UI.sel = md.iid; schedule(); return; }
+    if (md.kind === 'trigmove') {
+      const tr = pendingTrigs().find(t => t.id === md.id); if (!tr) { UI.mode = null; return schedule(); } const e = trigFx(tr);
+      if (!md.pick || moveSources(e, tr.s, tr.src).includes(iid)) { if (!moveSources(e, tr.s, tr.src).includes(iid)) { toast('Pick one of the glowing upgrades'); return; } md.pick = iid; toast('Now click (or drag onto) a green unit'); return schedule(); }
+      if (!moveDests(e, tr.s, md.pick, tr.src).includes(iid)) { toast('That unit isn’t eligible'); return; }
+      const pk = md.pick; UI.mode = null; act(() => { moveUpgrade(pk, iid, e.takeCtl ? { takeCtl: tr.s } : {}); clearTrig(tr.id); }); return schedule();
+    }
     if (md.kind === 'trig') {
       const tr = pendingTrigs().find(t => t.id === md.id); if (!tr) { UI.mode = null; return schedule(); }
       const e = trigFx(tr); if (!fxTargets(e, tr.s, tr.src, md).includes(iid)) { toast('Pick one of the glowing targets'); return; }
@@ -1549,6 +1610,7 @@ async function handle(a, el, e) {
   const v = GAME?.view, iid = el.dataset.i || UI.sel;
   if (GAME?.meta && BLOCKED.includes(a) && (pendingTrigs().length || GAME.meta.patk)) { const tr = pendingTrigs()[0]; toast(tr ? `Resolve ⚡ ${tr.n} (${tr.lab}) first` : 'Finish the current attack first'); return; }
   switch (a) {
+    case 'trig-move': UI.mode = { kind: 'trigmove', id: el.dataset.id }; toast('Drag a glowing upgrade onto a green unit (or click it, then click the unit)'); return schedule();
     case 'trig-pick': UI.mode = { kind: 'trig', id: el.dataset.id, picked: [] }; toast('Click a glowing target'); return schedule();
     case 'trig-capdone': { const md = UI.mode, tr = pendingTrigs().find(t => t.id === el.dataset.id); if (!tr || md?.kind !== 'trig') return; const e = trigFx(tr); e.captorIid = capCaptor(e, tr.src, md); const pk = md.picked || []; UI.mode = null; act(() => { applyFx2(tr.s, e, pk, tr.n, tr.src); clearTrig(tr.id); }); return schedule(); }
     case 'trig-apply': { const tr = pendingTrigs().find(t => t.id === el.dataset.id); if (!tr) return; return act(() => { applyFx2(tr.s, trigFx(tr), null, tr.n, tr.src); clearTrig(tr.id); }); }
@@ -1660,14 +1722,26 @@ document.addEventListener('keydown', e => {
 });
 // drag and drop on the table
 let DRAG = null;
-document.addEventListener('dragstart', e => { const el = e.target.closest?.('[data-i]'); if (!el || !GAME) return; DRAG = el.dataset.i; e.dataTransfer.setData('text/plain', DRAG); e.dataTransfer.effectAllowed = 'move'; });
+document.addEventListener('dragstart', e => { const el = e.target.closest?.('[data-i]'); if (!el || !GAME) return; DRAG = el.dataset.i; UI.dragDests = dragDests(DRAG); if (UI.dragDests) setTimeout(decorate, 0); e.dataTransfer.setData('text/plain', DRAG); e.dataTransfer.effectAllowed = 'move'; });
+function dragDests(iid) {
+  const x = inst(iid); if (!x) return null; const md = UI.mode;
+  if (md?.kind === 'trigmove') { const tr = pendingTrigs().find(q => q.id === md.id); if (tr) { const e = trigFx(tr); return moveSources(e, tr.s, tr.src).includes(iid) ? moveDests(e, tr.s, iid, tr.src) : []; } }
+  if (x.z === 'up') return allCards().filter(o => ['ground', 'space'].includes(o.x.z) && o.iid !== x.at && (!isPilotOn({ x }) || canPilot(o.iid))).map(o => o.iid);
+  return null;
+}
 document.addEventListener('dragover', e => { if (!DRAG) return; const z = e.target.closest('[data-drop],.cd[data-i]'); if (z) { e.preventDefault(); document.querySelectorAll('.drop').forEach(x => x.classList.remove('drop')); z.classList.add('drop'); } });
-document.addEventListener('dragend', () => { DRAG = null; document.querySelectorAll('.drop').forEach(x => x.classList.remove('drop')); });
+document.addEventListener('dragend', () => { DRAG = null; if (UI.dragDests) { UI.dragDests = null; setTimeout(decorate, 0); } document.querySelectorAll('.drop').forEach(x => x.classList.remove('drop')); });
 document.addEventListener('drop', e => {
   if (!DRAG || !GAME) return; e.preventDefault(); const iid = DRAG; DRAG = null; document.querySelectorAll('.drop').forEach(x => x.classList.remove('drop'));
   const x = inst(iid); if (!x) return; const d = def(x); const owner = iid.split('-')[0];
   const onCard = e.target.closest('.cd[data-i]');
-  if (onCard && onCard.dataset.i !== iid) { const t = inst(onCard.dataset.i); if (t && (d.t === 'Upgrade') && ['ground', 'space', 'base'].includes(t.z)) return act(() => attach(iid, onCard.dataset.i)); }
+  UI.dragDests = null;
+  if (onCard && onCard.dataset.i !== iid) {
+    const tid = onCard.dataset.i, t = inst(tid);
+    const md = UI.mode; if (md?.kind === 'trigmove') { const tr = pendingTrigs().find(q => q.id === md.id); if (tr) { const fx = trigFx(tr); if (!moveSources(fx, tr.s, tr.src).includes(iid)) { toast('Drag one of the glowing upgrades'); return schedule(); } if (!moveDests(fx, tr.s, iid, tr.src).includes(tid)) { toast('That unit isn’t eligible'); return schedule(); } UI.mode = null; act(() => { moveUpgrade(iid, tid, fx.takeCtl ? { takeCtl: tr.s } : {}); clearTrig(tr.id); }); return schedule(); } }
+    if (t && x.z === 'up' && ['ground', 'space'].includes(t.z) && tid !== x.at) { if (isPilotOn({ x }) && !canPilot(tid)) { toast('A pilot can only go on a Vehicle without a pilot'); return schedule(); } return act(() => moveUpgrade(iid, tid)); }
+    if (t && (d.t === 'Upgrade') && ['ground', 'space', 'base'].includes(t.z)) return act(() => attach(iid, tid));
+  }
   const z = e.target.closest('[data-drop]'); if (!z) return; const zone = z.dataset.drop, seat = z.dataset.seat; const n = cname(iid), from = x.z;
   act(() => {
     if (zone === 'ground' || zone === 'space') { if (x.z === 'leader') return deployLeader(iid); moveTo(iid, zone, { ctrl: seat, ex: ['ground', 'space'].includes(from) ? x.ex : from === 'hand' }); }
