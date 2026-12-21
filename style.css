@@ -169,3 +169,4 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut)}
 .upg.cap{border-color:#b0413e;color:light-dark(#8a2a27,#f3a39f)}
 .actab{display:block;line-height:1.9;border-top:1px dashed var(--line);padding-top:6px;margin-top:4px}
 .actab .acttx{font-size:.88em;margin-left:6px}
+.ann{display:flex;gap:10px;align-items:center;justify-content:space-between;border:2px solid #4aa3ff;background:linear-gradient(0deg,rgba(74,163,255,.14),rgba(74,163,255,.14)),var(--panel);border-radius:12px;padding:8px 12px;margin:0 0 10px;font-weight:600;box-shadow:0 0 16px rgba(74,163,255,.35)}

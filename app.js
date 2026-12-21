@@ -774,10 +774,11 @@ const later = f => setTimeout(() => { if (GAME) f(); }, 60);
 // Reads each card's timing abilities ("When Played:", "On Attack:", "When Defeated:", "When Attack Ends:", "When Deployed:", "On Defense:" …)
 // and fires them at the right moment. A human player gets a prompt that must be resolved before play continues; bots resolve their own.
 const TIMINGS = ['When Captured', 'When Played', 'On Attack', 'When Defeated', 'When Attack Ends', 'When Deployed', 'On Defense', 'When deployed as an upgrade', 'When played as a unit', 'When played as an upgrade'];
+function withBullets(t, m) { let b = m[3].trim(); if (/:\s*$/.test(b)) { const after = t.slice(m.index + m[0].length).split('\n').slice(1); const bl = []; for (const l of after) { if (/^\s*•/.test(l)) bl.push(l.trim()); else if (bl.length) break; } if (bl.length) b += '\n' + bl.join('\n'); } return b; }
 function abilitiesOf(text) {
   const out = []; const t = String(text || '');
   const re = /(^|\n|“|")\s*((?:[A-Z][A-Za-z ]+?)(?:\/[A-Z][A-Za-z ]+?)*):\s*([^\n”"]+)/g; let m;
-  while ((m = re.exec(t))) { const labs = m[2].split('/').map(s => s.trim()); if (labs.every(l => TIMINGS.some(T => T.toLowerCase() === l.toLowerCase()) || /^When |^On /.test(l))) out.push({ labs, body: m[3].trim(), gained: m[1] === '“' || m[1] === '"' }); }
+  while ((m = re.exec(t))) { const labs = m[2].split('/').map(s => s.trim()); if (labs.every(l => TIMINGS.some(T => T.toLowerCase() === l.toLowerCase()) || /^When |^On /.test(l))) out.push({ labs, body: withBullets(t, m), gained: m[1] === '“' || m[1] === '"' }); }
   return out;
 }
 const labIs = (labs, t) => labs.some(l => l.toLowerCase() === t.toLowerCase());
@@ -815,7 +816,7 @@ const NUMW = { a: 1, an: 1, two: 2, three: 3 };
 const num = s => NUMW[String(s).toLowerCase()] ?? (+String(s).replace(/\D/g, '') || 1);
 function readFx(body) {
   body = String(body || '').replace(/\u2011/g, '-');
-  const ch = readChoice(body); if (ch) return ch;
+  const dc = readDecide(body); if (dc) return dc;
   const aw = readAttackWith(body); if (aw) return aw;
   const dd = body.match(/Deal damage to an? ((?:enemy |friendly |ground |space )*)unit equal to the number of cards you['’]ve drawn this phase/i); if (dd) return { k: 'dmg', n: 0, nfn: 'drawn', w: dd[1] || '', harm: true, txt: dd[0] };
   const mv = readMove(body); if (mv) return mv;
@@ -842,7 +843,7 @@ function readFx(body) {
   }
   return null;
 }
-const needsTarget = e => e && ['attackwith', 'choicedmg', 'capture', 'rescue', 'dmg', 'defeatn', 'defeat', 'healunit', 'shield', 'exp', 'exhaust', 'ready', 'buff', 'bounce'].includes(e.k) && !e.each;
+const needsTarget = e => e && ['attackwith', 'decidetgt', 'capture', 'rescue', 'dmg', 'defeatn', 'defeat', 'healunit', 'shield', 'exp', 'exhaust', 'ready', 'buff', 'bounce'].includes(e.k) && !e.each;
 function fxTargets(e, sid, src, ctx) {
   if (!e) return [];
   if (e.k === 'capture') return captureTargets(e, sid, src, ctx || {});
@@ -869,7 +870,7 @@ function fxTargets(e, sid, src, ctx) {
 }
 function fxLabel(e) {
   if (!e) return '';
-  const L = { dmg: `Deal ${e.n} damage`, dmgself: `Deal ${e.n} damage to this unit`, dmgbase: `Deal ${e.n} damage to ${e.who === 'each enemy' || e.who === 'each' ? 'each enemy base' : 'a base'}`, defeatn: 'Defeat it', defeat: 'Defeat it', attackwith: `Choose the attacker${e.bonus?.p ? ` (+${e.bonus.p}/+0)` : ''}`, choicedmg: `Choose an enemy unit (its controller decides)`, capture: e.multi ? `Capture up to ${e.multi.max === 99 ? 'any number' : e.multi.max}${e.multi.total ? ` (total ${e.multi.total} or less HP)` : ''}` : 'Capture it', moveup: 'Move an upgrade (drag it onto a glowing unit)', rescue: `Rescue a captured card${e.drawAfter ? ` (then draw ${e.drawAfter})` : ''}`, draw: `Draw ${e.n}`, heal: `Heal ${e.n} from your base`,
+  const L = { dmg: `Deal ${e.n} damage`, dmgself: `Deal ${e.n} damage to this unit`, dmgbase: `Deal ${e.n} damage to ${e.who === 'each enemy' || e.who === 'each' ? 'each enemy base' : 'a base'}`, defeatn: 'Defeat it', defeat: 'Defeat it', decidetgt: 'Choose an enemy unit (its controller decides)', decide: 'Ask an opponent to decide', attackwith: `Choose the attacker${e.bonus?.p ? ` (+${e.bonus.p}/+0)` : ''}`, choicedmg: `Choose an enemy unit (its controller decides)`, capture: e.multi ? `Capture up to ${e.multi.max === 99 ? 'any number' : e.multi.max}${e.multi.total ? ` (total ${e.multi.total} or less HP)` : ''}` : 'Capture it', moveup: 'Move an upgrade (drag it onto a glowing unit)', rescue: `Rescue a captured card${e.drawAfter ? ` (then draw ${e.drawAfter})` : ''}`, draw: `Draw ${e.n}`, heal: `Heal ${e.n} from your base`,
     healunit: `Heal ${e.n}`, healself: `Heal ${e.n} from this unit`, shield: 'Give a Shield', shieldself: 'Shield this unit', exp: `Give ${e.n} Experience`, expself: `Give this unit ${e.n} Experience`, exhaust: 'Exhaust it', ready: 'Ready it', readyres: `Ready ${e.n} resource${e.n > 1 ? 's' : ''}`,
     buff: `Give ${e.bp >= 0 ? '+' : ''}${e.bp}/${e.bh >= 0 ? '+' : ''}${e.bh} this phase`, bounce: 'Return it to hand', token: `Create ${e.n} ${TOKENS[e.kind]?.n || 'token'}${e.n > 1 ? 's' : ''}` };
   return L[e.k] || e.k;
@@ -897,6 +898,8 @@ function applyFx2(sid, e, t, srcName, src) {
     case 'buff': for (const i of each) { const x = inst(i); setCard(i, { bp: (x.bp || 0) + e.bp, bh: (x.bh || 0) + e.bh }); log(`${srcName}: ${cname(i)} gets ${e.bp >= 0 ? '+' : ''}${e.bp}/${e.bh >= 0 ? '+' : ''}${e.bh} for this phase`); kill(i); } break;
     case 'bounce': { const n = cname(t); moveTo(t, 'hand'); log(`${srcName}: returns ${n} to its owner’s hand`); break; }
     case 'token': createToken(sid, e.kind, e.n); break;
+    case 'decide': sendDecision(sid, e, src, srcName); break;
+    case 'decidetgt': { const ctl = ctrlOf({ sid: t.split('-')[0], x: inst(t) }); announce(`${srcName}: ${seatName(sid)} targets ${cname(t)}. ${seatName(ctl)} must decide.`, [t]); fire([{ src, n: srcName, lab: `${seatName(ctl)} decides`, body: `Deal ${e.n} damage to ${cname(t)}, or decline and ${seatName(sid)} draws ${e.m}.`, fx: { k: 'decide2', actor: sid, opp: ctl, src, srcName, tgt: t, opts: [{ label: `Deal ${e.n} damage to ${cname(t)}`, t: 'pickfixed', then: { t: 'dmg', n: e.n } }, { label: `Decline (${seatName(sid)} draws ${e.m})`, t: 'drawactor', n: e.m }] } }], ctl); break; }
     case 'choicedmg': { const ctl = ctrlOf({ sid: t.split('-')[0], x: inst(t) }); fire([{ src, n: srcName, lab: 'Your choice', body: `Deal ${e.n} damage to ${cname(t)}, or decline and ${seatName(sid)} draws ${e.m}.`, fx: { k: 'choicedmg2', t, n: e.n, m: e.m, actor: sid } }], ctl); break; }
     case 'choicedmg2': if (t === 'yes') { damage(e.t, e.n, srcName); log(`${seatName(sid)} chooses to deal ${e.n} damage to ${cname(e.t)}`); kill(e.t); } else { draw(e.actor, e.m); log(`${seatName(sid)} declines, so ${seatName(e.actor)} draws ${e.m}`); } break;
     case 'attackwith': if (isBot(sid) && aiLevel()) { const opts = targets(t).map(x => { const sim = simAttack(t, x); sim.ap += e.bonus.p; return { x, sim }; }).sort((a, b) => b.sim.v - a.sim.v); if (opts[0]) { const o = opts[0]; startAttack(t, o.x, { ap: o.sim.ap, dp: o.sim.dp, ow: o.sim.ow || e.bonus.ow, sab: o.sim.sab || e.bonus.sab, rs: kwNum(def(inst(t)), 'Restore') + e.bonus.rs }); } } else { UI.atkBonus = { a: t, ...e.bonus }; UI.mode = { kind: 'attack', iid: t }; toast(`Attack with ${cname(t)}: click what it attacks`); } break;
@@ -1015,7 +1018,7 @@ function moveUpgrade(up, target, opts = {}) {
 // ---- Action abilities ("Action [cost]: effect") on leaders, units, upgrades and bases ----
 function actionsOf(iid) {
   const x = inst(iid); if (!x) return []; const d = def(x); const out = [];
-  const scan = (text, src, n, gained) => { for (const m of String(text || '').matchAll(/(?:^|\n|[“"])\s*Action \[([^\]]*)\]:\s*([^\n”"]+)/g)) { if (!gained && /gains:?\s*$/.test(String(text).slice(0, m.index + 1).split('\n').pop())) continue; out.push(parseActionCost(m[1], m[2].trim(), src, n)); } };
+  const scan = (text, src, n, gained) => { for (const m of String(text || '').matchAll(/(?:^|\n|[“"])\s*Action \[([^\]]*)\]:\s*([^\n”"]+)/g)) { if (!gained && /gains:?\s*$/.test(String(text).slice(0, m.index + 1).split('\n').pop())) continue; out.push(parseActionCost(m[1], withBullets(String(text), Object.assign([m[0], m[1], m[1], m[2]], { index: m.index })), src, n)); } };
   if (x.z !== 'up' || x.pil) scan(d.tx, iid, d.n);
   if (['ground', 'space'].includes(x.z)) for (const u of attachedTo(iid)) { const ud = def(u.x); for (const g of String(ud.tx || '').matchAll(/gains:?\s*[“"]([^”"]+)[”"]/g)) scan(g[1], iid, `${d.n} (from ${ud.n})`, true); if (/^Action \[/m.test(ud.tx || '') && !/gains/.test(ud.tx || '')) scan(ud.tx, u.iid, ud.n); }
   return out.map((a, i) => ({ ...a, idx: i, holder: iid }));
@@ -1064,6 +1067,74 @@ function attackWithTargets(e, sid, src) {
 function drawnThisPhase(sid) { const s = GAME.seats[sid]; return s.drp === GAME.meta.round && GAME.meta.phase === 'action' ? s.drn || 0 : 0; }
 // Dedra Meero style: "Choose an enemy unit. Its controller may deal N damage to it. If they don't, draw a card."
 function readChoice(body) { const m = body.match(/Choose an enemy unit\. Its controller may deal (\d+) damage to it\. If they don['’]t, draw (a|\d+) cards?/i); return m ? { k: 'choicedmg', txt: m[0], n: +m[1], m: num(m[2]), harm: true, w: 'enemy ' } : null; }
+// ---- opponent decisions: "An opponent chooses…", "Its controller may… If they don't…", "chooses one:" ----
+function readThen(t) { t = String(t || '').trim();
+  let m = t.match(/deal (\d+) damage to (?:it|that unit)/i); if (m) return { t: 'dmg', n: +m[1] };
+  if (/^Exhaust that unit/i.test(t)) return { t: 'exhaust' }; if (/^Defeat that unit/i.test(t)) return { t: 'defeat' };
+  if (/Give a Weakness token to it/i.test(t)) return { t: 'weak' }; return { t: 'text', text: t }; }
+function readDecide(body) {
+  let m = body.match(/An opponent chooses an? ((?:ready |non-leader |ground |space )*)unit( or base)? they control\.\s*(?:You may )?([^.\n]+)/i);
+  if (m) return { k: 'decide', txt: m[0], opts: [{ label: 'Choose one of your units' + (m[2] ? ' or your base' : ''), t: 'pick', w: m[1] || '', base: !!m[2], then: readThen(m[3]) }] };
+  m = body.match(/Choose an enemy unit\. Its controller may deal (\d+) damage to it\. If they don['’]t, draw (a|\d+) cards?/i);
+  if (m) return { k: 'decidetgt', txt: m[0], n: +m[1], m: num(m[2]), harm: true, w: 'enemy ' };
+  m = body.match(/An opponent may choose a non-leader unit they control\. If they do, this unit captures that unit\. If they don['’]t, ready this unit/i);
+  if (m) return { k: 'decide', txt: m[0], opts: [{ label: 'Give up a non-leader unit (it gets captured)', t: 'pick', w: 'non-leader ', then: { t: 'captureby' } }, { label: 'Decline (it readies)', t: 'readysrc' }] };
+  m = body.match(/Choose an opponent\. They may discard a random card from their hand\. If they don['’]t, create (\d+) Battle Droid tokens/i);
+  if (m) return { k: 'decide', txt: m[0], opts: [{ label: 'Discard a random card from your hand', t: 'discardrand' }, { label: `Decline (they create ${m[1]} Battle Droids)`, t: 'tokens', kind: 'droid', n: +m[1] }] };
+  m = body.match(/Reveal the top card of your deck\. An opponent may pay\{cost_(\d+)\}\. If they don['’]t, draw that card/i);
+  if (m) return { k: 'decide', txt: m[0], reveal: true, opts: [{ label: `Pay ${m[1]} resource${+m[1] > 1 ? 's' : ''}`, t: 'pay', n: +m[1] }, { label: 'Decline (they draw the revealed card)', t: 'drawactor', n: 1 }] };
+  m = body.match(/An opponent chooses one:\s*\n((?:•[^\n]+\n?)+)/i);
+  if (m) return { k: 'decide', txt: 'An opponent chooses one', opts: m[1].trim().split('\n').map(l => ({ label: l.replace(/^•\s*/, '').trim(), t: 'text', text: l.replace(/^•\s*/, '').trim() })) };
+  return null;
+}
+function announce(text, hl) { mp({ ann: { text, k: nk(), hl: hl || [] } }); log(`📣 ${text}`); }
+// the actor's effect asks an opponent to decide
+function sendDecision(actor, e, src, srcName, opp) {
+  const os = opps(actor); if (!os.length) return;
+  if (!opp) { if (os.length === 1 || (isBot(actor) && aiLevel())) opp = os.length === 1 ? os[0] : rivalOf(actor);
+    else return fire([{ src, n: srcName, lab: 'Choose an opponent', body: `Choose which opponent decides: ${e.txt}`, fx: { k: 'pickopp', e, opps: os, actor } }], actor); }
+  let top = null; if (e.reveal) { top = (GAME.seats[actor].deck || [])[0]; if (top) announce(`${seatName(actor)} reveals ${cname(top)} from the top of their deck`); }
+  fire([{ src, n: srcName, lab: `${seatName(opp)} decides`, body: e.txt + (top ? ` (revealed: ${cname(top)})` : ''), fx: { k: 'decide2', opts: e.opts, actor, opp, src, srcName } }], opp);
+}
+function decidePickTargets(o, sid) {
+  const w = (o.w || '').toLowerCase(); const out = unitsOf(sid).filter(u => { if (w.includes('ready') && u.x.ex) return false; if (w.includes('non-leader') && BY[u.x.c]?.t === 'Leader') return false; if (w.includes('ground') && u.x.z !== 'ground') return false; if (w.includes('space') && u.x.z !== 'space') return false; return true; }).map(u => u.iid);
+  if (o.base) { const b = baseOf(sid); if (b) out.push(b); } return out;
+}
+// apply option i of a decision (t = the unit/base picked, when the option needs one)
+function applyDecision(f, i, t) {
+  const o = f.opts[i], me = f.opp, A = f.actor, sn = f.srcName; const L = n => `${seatName(me)} chose to ${n}`;
+  const kill = iid => later(() => { const x = inst(iid); if (x && ['ground', 'space'].includes(x.z) && stats(iid).rem <= 0) defeat(iid); });
+  switch (o.t) {
+    case 'pick': { const th = o.then; const tn = t && (inst(t)?.z === 'base' ? `${seatName(me)}’s base` : cname(t)); if (!t) { announce(`${seatName(me)} has no eligible unit, so nothing happens (${sn})`); break; }
+      const what = th.t === 'dmg' ? `takes ${th.n} damage` : th.t === 'exhaust' ? 'is exhausted' : th.t === 'defeat' ? 'is defeated' : th.t === 'weak' ? 'gets a Weakness token (-1/-1)' : th.t === 'captureby' ? `is captured by ${cname(f.src)}` : `is the target: ${th.text}`;
+      announce(f.tgt ? `${seatName(me)} chose to take the damage: ${tn} ${what} (${sn})` : `${seatName(me)} chose ${tn}, so it ${what} (${sn})`, [t]);
+      if (th.t === 'dmg') { damage(t, th.n, sn); kill(t); }
+      else if (th.t === 'exhaust') { setCard(t, { ex: true }); }
+      else if (th.t === 'defeat') defeat(t);
+      else if (th.t === 'weak') { const x = inst(t); setCard(t, { mp: (x.mp || 0) - 1, mh: (x.mh || 0) - 1 }); kill(t); }
+      else if (th.t === 'captureby') captureUnit(t, f.src);
+      else fire([{ src: f.src, n: sn, lab: 'Resolve', body: `${th.text} (target: ${tn})` }], A); break; }
+    case 'pickfixed': return applyDecision({ ...f, opts: [{ t: 'pick', then: o.then }] }, 0, f.tgt);
+    case 'readysrc': announce(`${seatName(me)} declined, so ${cname(f.src)} readies`, [f.src]); setCard(f.src, { ex: false }); break;
+    case 'discardrand': { const h = zoneList(me, 'hand'); if (!h.length) { announce(`${L('discard a random card')}, but their hand is empty`); break; } const c = h[Math.floor(Math.random() * h.length)]; moveTo(c, 'discard'); announce(`${L('discard a random card')}: ${cname(c)}`); break; }
+    case 'tokens': announce(`${seatName(me)} declined, so ${seatName(A)} creates ${o.n} ${TOKENS[o.kind].n}s`); createToken(A, o.kind, o.n); break;
+    case 'pay': { const got = payRes(me, o.n); announce(`${L(`pay ${got}`)} resource${got === 1 ? '' : 's'}${got < o.n ? ` (only ${got} were ready)` : ''}`); break; }
+    case 'drawactor': draw(A, o.n); announce(`${seatName(me)} declined, so ${seatName(A)} draws ${o.n} (${sn})`); break;
+    case 'text': announce(`${seatName(me)} chose: ${o.text}`); fire([{ src: f.src, n: sn, lab: `${seatName(me)} chose`, body: o.text }], A); break;
+  }
+}
+function aiDecide(f) {
+  const me = f.opp; const cost = (o) => {
+    if (o.t === 'pick') { const ts = decidePickTargets(o, me); if (!ts.length) return { v: 0, t: null }; let best = null;
+      for (const t of ts) { const x = inst(t), base = x.z === 'base'; const th = o.then; let v;
+        if (th.t === 'dmg') v = base ? th.n * 1.1 : (inst(t).sh ? 0.3 : th.n >= stats(t).rem ? unitVal(t) + 1 : th.n * 0.4); else if (th.t === 'exhaust') v = stats(t).p * 0.5; else if (th.t === 'weak') v = 1 >= stats(t).rem ? unitVal(t) : 1; else v = unitVal(t) + (th.t === 'captureby' ? 1 : 0);
+        if (!best || v < best.v) best = { v, t }; } return best; }
+    if (o.t === 'pickfixed') { const t = f.tgt, x = inst(t); if (!x) return { v: 0 }; return { v: x.sh ? 0.3 : o.then.n >= stats(t).rem ? unitVal(t) + 1 : o.then.n * 0.4 }; }
+    if (o.t === 'readysrc') return { v: 2 }; if (o.t === 'discardrand') return { v: zoneList(me, 'hand').length ? 1.6 : 0 }; if (o.t === 'tokens') return { v: o.n * 1.1 };
+    if (o.t === 'pay') return { v: readyRes(me).length >= o.n ? o.n * 0.9 : 99 }; if (o.t === 'drawactor') return { v: o.n * 1.6 }; return { v: 2 + Math.random() };
+  };
+  let best = null; f.opts.forEach((o, i) => { const c = cost(o); if (!best || c.v < best.v) best = { i, ...c }; }); return best;
+}
 // ---- the queue ----
 function pendingTrigs() { return Object.entries(GAME?.meta?.trig || {}).filter(([, t]) => t).sort((a, b) => a[1].k - b[1].k).map(([id, t]) => ({ id, ...t })); }
 function fire(list, sid) {
@@ -1085,8 +1156,11 @@ function watch(test, sid) {
   }
 }
 function aiResolveTrig(tr) {
-  const sid = tr.s, body = tr.body.replace(/^You may /i, ''); const e = readFx(body);
-  if (!e || /^If /i.test(tr.body) && !/^If you do/i.test(tr.body)) { log(`↳ ${tr.n} (${tr.lab}): ${tr.body.slice(0, 140)} — not automated, skipped`); return; }
+  const sid = tr.s; const e = trigFx(tr);
+  if (!e || !tr.fx && /^If /i.test(tr.body) && !/^If you do/i.test(tr.body)) { log(`↳ ${tr.n} (${tr.lab}): ${tr.body.slice(0, 140)} — not automated, skipped`); return; }
+  if (e.k === 'decide2') { const d = aiDecide(e); return applyDecision(e, d.i, d.t); }
+  if (e.k === 'pickopp') { return sendDecision(e.actor, e.e, tr.src, tr.n, rivalOf(e.actor)); }
+  if (e.k === 'decide') return applyFx2(sid, e, null, tr.n, tr.src);
   if (e.k === 'choicedmg2') { const st = stats(e.t); return applyFx2(sid, e, st.rem > e.n && unitVal(e.t) > 3 ? 'yes' : 'no', tr.n, tr.src); }
   if (e.nfn === 'drawn' && !e.n) { log(`↳ ${tr.n}: no cards drawn this phase, so no damage`); return; }
   if (e.k === 'attackwith') { const us = attackWithTargets(e, sid, tr.src); let best = null; for (const u of us) for (const x of targets(u)) { const sim = simAttack(u, x); const v = sim.v + e.bonus.p * 0.5; if (!best || v > best.v) best = { u, v }; } if (!best || best.v <= 0) { log(`↳ ${tr.n}: no good attack`); return; } return applyFx2(sid, e, best.u, tr.n, tr.src); }
@@ -1492,7 +1566,7 @@ function renderTable() {
   const side = $('.table .side'); const chatVal = $('#chat')?.value || ''; const scroll = window.scrollY;
   const keepSide = side && UI.keepSide;
   m.innerHTML = `<div class="table"><div class="tmain">${UI.mode ? `<div class="center" style="border-color:var(--sun)"><b>${UI.mode.kind === 'attack' ? 'Attack: click the unit or base to attack' : UI.mode.kind === 'attach' ? 'Attach: click a unit or base' : UI.mode.kind === 'capture' ? 'Capture: click the unit that captures it' : ['pilot', 'ldpilot'].includes(UI.mode.kind) ? 'Piloting: click a friendly vehicle without a pilot' : UI.mode.kind === 'trigmove' ? 'Move an upgrade: drag a glowing upgrade onto a green unit' : UI.mode.kind === 'trig' ? (UI.mode.captor ? 'Click the glowing unit(s) to capture' : 'Choose a target: click a glowing card or base') : ''}</b><button data-act="cancelmode">Cancel</button></div>` : ''}
-  ${trigHTML()}<div class="opps">${opps.filter(s => GAME.seats[s]).map(s => boardHTML(s)).join('')}</div>${centerHTML()}${v && GAME.seats[v] ? boardHTML(v, true) : ''}</div>
+  ${annHTML()}${trigHTML()}<div class="opps">${opps.filter(s => GAME.seats[s]).map(s => boardHTML(s)).join('')}</div>${centerHTML()}${v && GAME.seats[v] ? boardHTML(v, true) : ''}</div>
   <aside class="side">${voiceHTML()}<div class="detail" id="det">${detailHTML()}</div>${logHTML()}</aside></div>`;
   const ch = $('#chat'); if (ch) ch.value = chatVal; window.scrollTo(0, scroll);
 }
@@ -1599,6 +1673,7 @@ function humanAttack(a, t, ap, dp, ow, rs, sab) { startAttack(a, t, { ap, dp, ow
 function trigFx(tr) { if (tr.fx) return { ...tr.fx }; const e = readFx(String(tr.body || '').replace(/^You may /i, '')); if (e) { e.srcCtl = tr.srcCtl; if (e.nfn === 'drawn') e.n = drawnThisPhase(tr.s); } return e; }
 const trigCtx = id => UI.mode?.kind === 'trig' && UI.mode.id === id ? UI.mode : {};
 function canResolve(tr) { return GAME.local || tr.s === GAME.view; }
+function annHTML() { const a = GAME.meta.ann; return a ? `<div class="ann"><span>📣 ${esc(a.text)}</span><button class="sm" data-act="ann-ok">OK</button></div>` : ''; }
 function trigHTML() {
   const ps = pendingTrigs(); if (!ps.length) return '';
   const tr = ps[0], e = trigFx(tr), me = canResolve(tr); const tg = e ? fxTargets(e, tr.s, tr.src) : []; const cx = trigCtx(tr.id);
@@ -1606,6 +1681,8 @@ function trigHTML() {
   let btn = '';
   if (me) {
     if (tr.lab === 'Ambush') btn = B('trig-amb', 'Ready it and attack', 'class="pri sm"');
+    else if (e?.k === 'decide2') btn = e.opts.map((o, i) => B('trig-opt', esc(o.label), `data-o="${i}"${i === 0 ? ' class="pri sm"' : ''}`)).join('');
+    else if (e?.k === 'pickopp') btn = e.opps.map(o => B('trig-opp', `Ask ${esc(seatName(o))}`, `data-o="${esc(o)}"`)).join('');
     else if (e?.k === 'choicedmg2') btn = B('trig-yes', `Deal ${e.n} damage to ${esc(cname(e.t))}`, 'class="pri sm"') + B('trig-no', `Decline (${esc(seatName(e.actor))} draws ${e.m})`);
     else if (e?.k === 'moveup') btn = B('trig-move', 'Move an upgrade: drag it onto a glowing unit', moveSources(e, tr.s, tr.src).length ? 'class="pri sm"' : 'disabled title="No upgrade can move"');
     else if (e && (needsTarget(e) || (e.k === 'dmgbase' && e.who === 'a'))) btn = B('trig-pick', `Choose target: ${esc(fxLabel(e))}`, tg.length ? 'class="pri sm"' : 'disabled title="No valid target"');
@@ -1613,9 +1690,9 @@ function trigHTML() {
     const capt = e?.k === 'capture' ? capCaptor(e, tr.src, cx) : null;
     if (capt && UI.mode?.kind === 'trig') btn += `<span class="muted">Captor: ${esc(cname(capt))}${e.multi ? ` · picked ${(cx.picked || []).length}${e.multi.total ? ` (${(cx.picked || []).reduce((a, i) => a + Math.max(0, stats(i).rem), 0)}/${e.multi.total} HP)` : ''}` : ''}</span>`;
     if (e?.multi && capt && UI.mode?.kind === 'trig') btn += B('trig-capdone', `Capture ${(cx.picked || []).length} selected`, (cx.picked || []).length ? 'class="pri sm"' : 'disabled');
-    if (e?.k !== 'choicedmg2') btn += B('trig-done', 'Done (I resolved it by hand)') + B('trig-skip', /^You may|^If /i.test(tr.body) || tr.lab === 'Ambush' ? 'Skip (decline)' : 'Skip');
+    if (!['choicedmg2', 'decide2', 'pickopp'].includes(e?.k)) btn += B('trig-done', 'Done (I resolved it by hand)') + B('trig-skip', /^You may|^If /i.test(tr.body) || tr.lab === 'Ambush' ? 'Skip (decline)' : 'Skip');
   } else btn = `<span class="muted">Waiting for ${esc(seatName(tr.s))} to resolve this…</span>`;
-  return `<div class="trig"><div><b>⚡ ${esc(tr.n)} · ${esc(tr.lab)}</b>${ps.length > 1 ? ` <span class="muted">(${ps.length - 1} more waiting)</span>` : ''}${GAME.meta.patk ? ' <span class="muted">· the attack’s damage waits for this</span>' : ''}</div>
+  return `<div class="trig"><div><b>⚡ ${esc(tr.n)} · ${esc(tr.lab)}</b>${tr.s !== GAME.view && GAME.local && !/decides$/.test(tr.lab) ? ` <span class="pill">${esc(seatName(tr.s))} decides</span>` : ''}${ps.length > 1 ? ` <span class="muted">(${ps.length - 1} more waiting)</span>` : ''}${GAME.meta.patk ? ' <span class="muted">· the attack’s damage waits for this</span>' : ''}</div>
   <div class="tx">${icons(tr.body)}</div>${tr.note ? `<div class="warn">${esc(tr.note)}</div>` : ''}${e?.nfn === 'drawn' ? `<div class="muted">Cards drawn this phase: ${e.n}</div>` : ''}${me && e && !/^Done/.test(btn) && (/^If /i.test(tr.body)) ? '<div class="muted">Check the condition before applying.</div>' : ''}<div class="row">${btn}</div></div>`;
 }
 const GLOWS = ['glow-ok', 'glow-trig', 'glow-tgt', 'glow-src'];
@@ -1625,7 +1702,7 @@ function decorate() {
   const add = (iid, c) => { if (iid) document.querySelectorAll(`[data-i="${CSS.escape(iid)}"]`).forEach(el => el.classList.add(c)); };
   const md = UI.mode; let arrow = null; const now = Date.now();
   if (md?.kind === 'attack' && inst(md.iid)) { add(md.iid, 'glow-src'); targets(md.iid).forEach(t => add(t, 'glow-ok')); arrow = { a: md.iid, mouse: true }; }
-  if (md?.kind === 'trig') { const tr = pendingTrigs().find(x => x.id === md.id); if (tr) { fxTargets(trigFx(tr), tr.s, tr.src, md).forEach(t => add(t, 'glow-trig')); add(tr.src, 'glow-src'); if (md.captor) add(md.captor, 'glow-src'); (md.picked || []).forEach(t => add(t, 'glow-tgt')); } }
+  if (md?.kind === 'trig') { const tr = pendingTrigs().find(x => x.id === md.id); if (tr) { const fe = trigFx(tr); (md.opt != null ? decidePickTargets(fe.opts[md.opt], tr.s) : fxTargets(fe, tr.s, tr.src, md)).forEach(t => add(t, 'glow-trig')); add(tr.src, 'glow-src'); if (md.captor) add(md.captor, 'glow-src'); (md.picked || []).forEach(t => add(t, 'glow-tgt')); } }
   if (md?.kind === 'trigmove') { const tr = pendingTrigs().find(x => x.id === md.id); if (tr) { const e = trigFx(tr); add(tr.src, 'glow-src'); if (md.pick) { add(md.pick, 'glow-tgt'); moveDests(e, tr.s, md.pick, tr.src).forEach(t => add(t, 'glow-ok')); } else moveSources(e, tr.s, tr.src).forEach(t => add(t, 'glow-trig')); } }
   if (DRAG && UI.dragDests) UI.dragDests.forEach(t => add(t, 'glow-ok'));
   if (['pilot', 'ldpilot'].includes(md?.kind)) pilotTargets(md.iid.split('-')[0]).forEach(t => add(t, 'glow-ok'));
@@ -1633,6 +1710,7 @@ function decorate() {
   const pt = pendingTrigs()[0]; if (pt && !md && inst(pt.src)) add(pt.src, 'glow-src');
   const fl = UI.arrow && UI.arrow.until > now ? UI.arrow : null; const pa = GAME.meta.patk || UI.atk || fl;
   if (pa && inst(pa.a) && inst(pa.t)) { add(pa.a, 'glow-src'); add(pa.t, 'glow-tgt'); arrow = { a: pa.a, t: pa.t }; }
+  for (const h of GAME.meta.ann?.hl || []) add(h, 'glow-tgt');
   if (UI.flash && UI.flash.until > now) for (const [k, v] of Object.entries(UI.flash)) if (k !== 'until') add(k, v);
   const nxt = Math.min(fl ? fl.until : Infinity, UI.flash?.until > now ? UI.flash.until : Infinity); if (nxt < Infinity) setTimeout(schedule, nxt - now + 30);
   UI.curArrow = arrow; drawArrow();
@@ -1677,7 +1755,9 @@ function clickCard(iid) {
     }
     if (md.kind === 'trig') {
       const tr = pendingTrigs().find(t => t.id === md.id); if (!tr) { UI.mode = null; return schedule(); }
-      const e = trigFx(tr); if (!fxTargets(e, tr.s, tr.src, md).includes(iid)) { toast('Pick one of the glowing targets'); return; }
+      const e = trigFx(tr);
+      if (md.opt != null) { if (!decidePickTargets(e.opts[md.opt], tr.s).includes(iid)) { toast('Pick one of your glowing cards'); return; } const oi = md.opt; UI.mode = null; act(() => { applyDecision(e, oi, iid); clearTrig(tr.id); }); return schedule(); }
+      if (!fxTargets(e, tr.s, tr.src, md).includes(iid)) { toast('Pick one of the glowing targets'); return; }
       if (e.k === 'capture') {
         if (!capCaptor(e, tr.src, md)) { md.captor = iid; md.picked = []; toast(`${cname(iid)} will capture. Now click what it captures.`); return schedule(); }
         e.captorIid = capCaptor(e, tr.src, md);
@@ -1703,6 +1783,11 @@ async function handle(a, el, e) {
   if (GAME?.meta && BLOCKED.includes(a) && (pendingTrigs().length || GAME.meta.patk)) { const tr = pendingTrigs()[0]; toast(tr ? `Resolve ⚡ ${tr.n} (${tr.lab}) first` : 'Finish the current attack first'); return; }
   switch (a) {
     case 'useact': { const h = el.dataset.h; UI.sel = null; return act(() => useAction(h, +el.dataset.n)); }
+    case 'trig-opt': { const tr = pendingTrigs().find(t => t.id === el.dataset.id); if (!tr) return; const e = trigFx(tr), i = +el.dataset.o, o = e.opts[i];
+      if (o.t === 'pick') { if (!decidePickTargets(o, tr.s).length) return act(() => { applyDecision(e, i, null); clearTrig(tr.id); }); UI.mode = { kind: 'trig', id: tr.id, opt: i }; toast('Click one of your glowing cards'); return schedule(); }
+      return act(() => { applyDecision(e, i); clearTrig(tr.id); }); }
+    case 'trig-opp': { const tr = pendingTrigs().find(t => t.id === el.dataset.id); if (!tr) return; const e = trigFx(tr); return act(() => { clearTrig(tr.id); sendDecision(e.actor, e.e, tr.src, tr.n, el.dataset.o); }); }
+    case 'ann-ok': mp({ ann: null }); return;
     case 'trig-yes': case 'trig-no': { const tr = pendingTrigs().find(t => t.id === el.dataset.id); if (!tr) return; return act(() => { applyFx2(tr.s, trigFx(tr), a === 'trig-yes' ? 'yes' : 'no', tr.n, tr.src); clearTrig(tr.id); }); }
     case 'trig-move': UI.mode = { kind: 'trigmove', id: el.dataset.id }; toast('Drag a glowing upgrade onto a green unit (or click it, then click the unit)'); return schedule();
     case 'trig-pick': UI.mode = { kind: 'trig', id: el.dataset.id, picked: [] }; toast('Click a glowing target'); return schedule();
