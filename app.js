@@ -1009,7 +1009,7 @@ function applyFx2(sid, e, t, srcName, src) {
     case 'expself': setCard(src, { xp: (inst(src).xp || 0) + e.n }); log(`${srcName}: gets ${e.n} Experience`); break;
     case 'exhaust': for (const i of each) { setCard(i, { ex: true }); log(`${srcName}: exhausts ${cname(i)}`); } break;
     case 'ready': setCard(t, { ex: false }); log(`${srcName}: readies ${cname(t)}`); break;
-    case 'playres': { mp({ fromres: { sid, kind: e.kind, aspect: e.aspect, on: e.on, ignore: e.ignore, disc: e.disc, n: srcName, round: GAME.meta.round, phase: GAME.meta.phase } }); const ok = zoneList(sid, 'resource').filter(i => resPlays(i).some(o => o.label === srcName)); announce(ok.length ? `${srcName}: ${seatName(sid)} may play ${ok.map(cname).join(', ')} from their resources. Open your resources and use “▶ Play with ${srcName}”.` : `${srcName}: no card in ${seatName(sid)}’s resources can be played this way.`, ok); if (!ok.length) mp({ fromres: null }); break; }
+    case 'playres': { mp({ fromres: { sid, kind: e.kind, aspect: e.aspect, on: e.on, ignore: e.ignore, disc: e.disc, n: srcName, round: GAME.meta.round, phase: GAME.meta.phase } }); const ok = zoneList(sid, 'resource').filter(i => resPlays(i).some(o => o.label === srcName)); if (!isBot(sid)) announce(ok.length ? `${srcName}: ${seatName(sid)} may play ${ok.map(cname).join(', ')} from their resources. Open your resources and use “▶ Play with ${srcName}”.` : `${srcName}: no card in ${seatName(sid)}’s resources can be played this way.`, ok); if (!ok.length) mp({ fromres: null }); break; }
     case 'readyself': if (src && inst(src)) { setCard(src, { ex: false }); log(`${srcName}: readies itself`); } break;
     case 'readyres': { const ex = zoneList(sid, 'resource').filter(r => inst(r).ex).slice(0, e.n); const cards = {}; for (const r of ex) cards[r] = { ex: false }; if (ex.length) sp(sid, { cards }); log(`${srcName}: readies ${ex.length} resource${ex.length === 1 ? '' : 's'}`); break; }
     case 'buff': for (const i of each.filter(i => !(e.harm && immune(i, 'buff', sid)))) { const x = inst(i); setCard(i, { bp: (x.bp || 0) + e.bp, bh: (x.bh || 0) + e.bh }); log(`${srcName}: ${cname(i)} gets ${e.bp >= 0 ? '+' : ''}${e.bp}/${e.bh >= 0 ? '+' : ''}${e.bh} for this phase`); kill(i); } break;
@@ -1473,6 +1473,7 @@ function watch(test, sid, ctx) {
 function aiResolveTrig(tr) {
   const sid = tr.s; const e = trigFx(tr); if (e?.k === 'none') { log(`↳ ${tr.n} (${tr.lab}): ${e.note}`); return; }
   if (!e || !tr.fx && /^If /i.test(tr.body) && !/^If you do/i.test(tr.body)) { log(`↳ ${tr.n} (${tr.lab}): ${tr.body.slice(0, 140)} — not automated, skipped`); return; }
+  if (e.k === 'playres') { applyFx2(sid, e, null, tr.n, tr.src); if (GAME.meta.fromres) aiFromWindow(sid); return; }
   if (e.k === 'arena') { const b = aiArena(sid, e, tr.src); if (!b || (b.v <= 0 && /^you may/i.test(e.then))) { log(`↳ ${tr.n}: no good arena, skipped`); return; } return applyArena(sid, e, b.z, tr.n, tr.src); }
   if (e.k === 'arenapow') { const u = fxTargets(e, sid, tr.src).sort((a, b) => stats(b).p - stats(a).p)[0]; if (!u) { log(`↳ ${tr.n}: no friendly unit to deal the damage`); return; } return applyFx2(sid, e, u, tr.n, tr.src); }
   if (e.k === 'decide2') { const d = aiDecide(e); return applyDecision(e, d.i, d.t); }
@@ -1547,29 +1548,35 @@ function simAttack(a, t) {
 function doAttack(sid, a, t, sim) { startAttack(a, t, { ap: sim.ap, dp: sim.dp, ow: sim.ow, sab: sim.sab, rs: kwNum(def(inst(a)), 'Restore') }); }
 
 // ---- move generation ----
-function moves(sid) {
-  const out = [], s = GAME.seats[sid], ready = readyRes(sid).length, lvl = aiLevel();
-  for (const iid of zoneList(sid, 'hand')) {
-    const x = inst(iid), c = def(x), cost = costOf(sid, c), ok = cost <= ready;
+// the moves for playing one card (from hand, or from resources when `from` is set), with the bot's value for each
+function playMoves(out, sid, iid, cost, ready, lvl, from) {
+  const n0 = out.length;
+    const x = inst(iid), c = def(x), ok = cost <= ready;
     if (ok && c.t === 'Unit') {
       const fx = whenPlayed(c), fp = planFx(sid, fx);
       let v = cardVal(c) + cost * 0.6 + (fp ? fp.v : 0);
       out.push({ kind: 'unit', iid, cost, fx, fp, v, amb: hasKw(c, 'Ambush') });
     } else if (ok && c.t === 'Upgrade') {
-      const b = BONUS[x.c] || ((c.tx || '').match(/gets \+(\d+)\/\+(\d+)/) || []).slice(1).map(Number); if (!b || !b.length || !(b[0] + b[1])) continue;
-      const mine = unitsOf(sid).filter(u => !u.x.tok || true); if (!mine.length) continue;
+      const b = BONUS[x.c] || ((c.tx || '').match(/gets \+(\d+)\/\+(\d+)/) || []).slice(1).map(Number); if (!b || !b.length || !(b[0] + b[1])) return;
+      const only = from?.on ? attachOnlyList(from.on, sid) : null; const mine = unitsOf(sid).filter(u => !only || only.includes(u.iid)); if (!mine.length) return;
       const tgt = mine.sort((p, q) => (unitVal(q.iid) + (q.x.ex ? 0 : 1)) - (unitVal(p.iid) + (p.x.ex ? 0 : 1)))[0];
       out.push({ kind: 'upgrade', iid, cost, t: tgt.iid, b, v: (b[0] + b[1] * 0.7) * 1.2 + cost * 0.4 + (tgt.x.ex ? 0 : 0.5) });
     }
-    const pi = c.t === 'Unit' && pilotInfo(c);
+    const pi = !from && c.t === 'Unit' && pilotInfo(c);
     if (pi) { const pc = pilotCost(sid, c), vs = pilotTargets(sid); if (pc <= ready && vs.length) {
       const tgt = vs.sort((p, q) => (unitVal(q) + (inst(q).ex ? 0 : 1)) - (unitVal(p) + (inst(p).ex ? 0 : 1)))[0];
       out.push({ kind: 'pilot', iid, cost: pc, t: tgt, v: (pi.up[0] + pi.up[1] * 0.7) * 1.25 + pc * 0.5 + (inst(tgt).ex ? 0 : 0.6) }); } }
     if (ok && c.t === 'Event' && lvl !== 'easy') {
-      const fx = effectOf(c.tx), fp = planFx(sid, fx); if (!fp || fp.v < cost * 0.8) continue;
+      const fx = effectOf(c.tx), fp = planFx(sid, fx); if (!fp || fp.v < cost * 0.8) return;
       out.push({ kind: 'event', iid, cost, fx, fp, v: fp.v + cost * 0.3 });
     }
-  }
+  for (let i = n0; i < out.length; i++) if (from) { out[i].from = from.mode; out[i].v += 0.3; }
+}
+function moves(sid) {
+  const out = [], s = GAME.seats[sid], ready = readyRes(sid).length, lvl = aiLevel();
+  for (const iid of zoneList(sid, 'hand')) playMoves(out, sid, iid, costOf(sid, def(inst(iid))), ready, lvl, null);
+  // cards the bot can play from its resources (Smuggle, or an ability window like The Armorer's)
+  for (const r of zoneList(sid, 'resource')) for (const o of resPlays(r)) if (o.mode !== 'plot') playMoves(out, sid, r, o.cost, ready, lvl, o);
   for (const u of unitsOf(sid)) { if (u.x.ex) continue; for (const t of targets(u.iid)) { const sim = simAttack(u.iid, t); out.push({ kind: 'attack', a: u.iid, t, sim, v: sim.v }); } }
   if (lvl !== 'easy') for (const m of aiActionMoves(sid, ready)) out.push(m);
   for (const l of zoneList(sid, 'leader')) {
@@ -1609,13 +1616,9 @@ function counterMove(sid) {
 }
 
 // ---- actions ----
-function aiAct(sid) {
-  const lvl = aiLevel(); let ms = moves(sid);
-  const noise = lvl === 'easy' ? 4 : lvl === 'normal' ? 1 : 0;
-  for (const m of ms) m.s = m.v + Math.random() * noise;
-  ms.sort((a, b) => b.s - a.s);
-  const best = ms[0], floor = lvl === 'easy' ? 3 : 1.5;
-  if (!best || best.s < floor) return aiFinish(sid);
+// carry out one chosen move
+function aiExec(sid, best) {
+  if (best.from) best.cost = resPrep(sid, best.iid, best.from);
   const ready = readyRes(sid);
   const pay = n => { const cards = {}; for (const r of ready.slice(0, n)) cards[r] = { ex: true }; if (n) sp(sid, { cards }); };
   const nm = cname(best.iid || best.a);
@@ -1634,9 +1637,34 @@ function aiAct(sid) {
     pay(best.cost); moveTo(best.iid, 'discard'); log(`${seatName(sid)} plays event ${nm} paying ${best.cost}`); applyFx(sid, best.fx, best.fp, nm);
   } else if (best.kind === 'attack') {
     doAttack(sid, best.a, best.t, best.sim);
-  } else if (best.kind === 'deploy') { deployLeader(best.iid); }
+  } else if (best.kind === 'deploy') { deployLeader(best.iid); aiPlots(sid); }
   else if (best.kind === 'action') { useAction(best.h, best.n, sid); }
   else if (best.kind === 'ldpilot') { pay(best.cost); deployLeaderPilot(best.iid, best.t, true); }
+  if (best.from) { if (best.from === 'smuggle') { fireFor(best.iid, 'When played using Smuggle', sid); watch(l => l === 'when you play a card using smuggle', sid); } watch(l => l === 'when you play a card from your resources', sid); }
+}
+// a bot plays a card from its resources: replace it with the top card of its deck (exhausted) and return what is still to pay
+function resPrep(sid, iid, mode) {
+  const x = inst(iid), opt = resPlays(iid).find(o => o.mode === mode) || resPlays(iid)[0]; const cost = opt ? opt.cost : costOf(sid, def(x));
+  const pay = Math.max(0, cost - (!x.ex && cost > 0 ? 1 : 0)); const top = (GAME.seats[sid].deck || [])[0];
+  moveTo(iid, 'hand'); if (top) moveTo(top, 'resource', { ex: true });
+  if (mode === 'ability') mp({ fromres: null }); if (mode === 'plot') { const pw = GAME.meta.plotw; if (pw) mp({ plotw: { ...pw, ids: (pw.ids || []).filter(i => i !== iid) } }); }
+  log(`${seatName(sid)} plays ${cname(iid)} from their resources (${opt ? opt.label : mode}) and resources the top card of their deck`); return pay;
+}
+// after deploying a leader, play any Plot cards worth playing, one at a time
+function aiPlots(sid) { for (let k = 0; k < 6; k++) { const pw = GAME.meta.plotw; if (!pw || pw.sid !== sid) return; const out = [], ready = readyRes(sid).length;
+  for (const r of pw.ids || []) for (const o of resPlays(r)) if (o.mode === 'plot') playMoves(out, sid, r, o.cost, ready, aiLevel(), o);
+  const best = out.sort((a, b) => b.v - a.v)[0]; if (!best || best.v < 1.5) return; aiExec(sid, best); } }
+// an ability let the bot play from its resources (The Armorer, Osha, When Has Become Now…)
+function aiFromWindow(sid) { const out = [], ready = readyRes(sid).length; for (const r of zoneList(sid, 'resource')) for (const o of resPlays(r)) if (o.mode === 'ability' || (GAME.meta.fromres?.kind === 'smuggle' && o.mode === 'smuggle')) playMoves(out, sid, r, o.cost, ready, aiLevel(), o);
+  const best = out.sort((a, b) => b.v - a.v)[0]; if (!best || best.v < 1) { mp({ fromres: null }); log(`↳ ${seatName(sid)} plays nothing from their resources`); return; } aiExec(sid, best); }
+function aiAct(sid) {
+  const lvl = aiLevel(); let ms = moves(sid);
+  const noise = lvl === 'easy' ? 4 : lvl === 'normal' ? 1 : 0;
+  for (const m of ms) m.s = m.v + Math.random() * noise;
+  ms.sort((a, b) => b.s - a.s);
+  const best = ms[0], floor = lvl === 'easy' ? 3 : 1.5;
+  if (!best || best.s < floor) return aiFinish(sid);
+  aiExec(sid, best);
   AI.wait = true; later(() => { withSeat(sid, () => { aiElimHeal(sid); endTurn(sid); }); AI.wait = false; aiTick(); });
 }
 function aiFinish(sid) {
@@ -1682,7 +1710,7 @@ function aiTick() {
   AI.timer = setTimeout(() => { AI.timer = 0; if (!GAME || AI.paused) return; const mm = GAME.meta; if (mm.phase !== m.phase || (mm.phase === 'action' && mm.active !== sid)) return aiTick(); withSeat(sid, job); aiTick(); }, ls.get('ts-aispeed', 900));
 }
 
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, aiAct, aiExec, aiPlots, moves, withSeat, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
 
 // ---------- views ----------
 let VIEW = 'play';
