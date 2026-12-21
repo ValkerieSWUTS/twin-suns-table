@@ -420,6 +420,7 @@ function moveTo(iid, z, opts = {}) {
   if (['hand', 'discard', 'deck', 'resource', 'leader'].includes(z)) Object.assign(patch, reset(), { mp: x.c && BONUS[x.c] && BY[x.c]?.t === 'Upgrade' ? BONUS[x.c][0] : 0, mh: x.c && BONUS[x.c] && BY[x.c]?.t === 'Upgrade' ? BONUS[x.c][1] : 0 });
   if (z === 'resource') patch.ex = !!opts.ex;
   if (x.pil && z !== 'up') Object.assign(patch, { pil: false, mp: 0, mh: 0 });
+  if (['ground', 'space'].includes(z) && !['ground', 'space'].includes(from)) patch.ent = phaseKey();
   if (['ground', 'space'].includes(z)) { patch.at = null; if (opts.ctrl !== undefined) patch.ctrl = opts.ctrl === sid ? null : opts.ctrl; if (opts.ex !== undefined) patch.ex = opts.ex; }
   if (z === 'up') { patch.at = opts.at; }
   if (z === 'captured') { Object.assign(patch, reset(), { at: opts.at }); }
@@ -499,7 +500,7 @@ function nextActive(from) { const o = order(), i = o.indexOf(from); for (let k =
 function countersLeft() { const c = GAME.meta.cnt || {}; return ['initiative', 'blast', 'plan'].filter(k => !c[k]); }
 function endTurn(sid) {
   const nx = nextActive(sid); if (!nx) return endPhase();
-  mp({ active: nx }); log(`${seatName(sid)} ends their action. ${seatName(nx)} is up.`);
+  mp({ active: nx, plotw: null, fromres: null }); log(`${seatName(sid)} ends their action. ${seatName(nx)} is up.`);
 }
 function takeCounter(sid, k) {
   const c = GAME.meta.cnt || {}; if (c[k]) return;
@@ -532,19 +533,51 @@ function regroupReady(sid) {
   for (const o of allCards()) if (o.x.ctrl === sid && o.x.ex) setCard(o.iid, { ex: false });
   sp(sid, { cards, regroup: true }); log(`${seatName(sid)} readies everything`);
 }
-function playCard(iid, pay) {
+function playCard(iid, pay, shown) {
   const sid = iid.split('-')[0], x = inst(iid), d = def(x); const rr = readyRes(sid).slice(0, pay);
   if (pay > 0) { const cards = {}; for (const r of rr) cards[r] = { ex: true }; sp(sid, { cards }); }
-  const paid = pay ? ` paying ${pay}` : '';
+  const paid = (shown ?? pay) ? ` paying ${shown ?? pay}` : '';
   if (d.t === 'Unit') { const ar = (d.ar || ['Ground'])[0].toLowerCase(); moveTo(iid, ar, { ex: true }); setCard(iid, { pr: GAME.meta.round, ...(hasKw(d, 'Shielded') ? { sh: 1 } : {}) }); log(`${seatName(sid)} plays ${cname(iid)}${paid}`); fireFor(iid, 'When Played', sid); if (hasKw(d, 'Ambush')) fire([{ src: iid, n: d.n, lab: 'Ambush', body: 'You may ready this unit and attack an enemy unit with it.' }], sid); playWatch(sid, 'unit', iid); }
   else if (d.t === 'Event') { moveTo(iid, 'discard'); log(`${seatName(sid)} plays event ${cname(iid)}${paid}`); fire([{ src: iid, n: d.n, lab: 'Event', body: d.tx || '' }], sid); playWatch(sid, 'event', iid); }
-  else if (d.t === 'Upgrade') { UI.mode = { kind: 'attach', iid, paid }; toast('Pick a unit (or a base for Fortify) to attach it to'); }
+  else if (d.t === 'Upgrade') { const only = UI.attachOnly ? attachOnlyList(UI.attachOnly, sid) : null; UI.attachOnly = null; UI.mode = { kind: 'attach', iid, paid, ...(only ? { only } : {}) }; toast(only ? 'Pick a glowing unit to attach it to' : 'Pick a unit (or a base for Fortify) to attach it to'); }
   if (rr.length < pay) toast(`Only ${rr.length} ready resources, so ${pay - rr.length} weren’t paid`);
 }
+// ---- playing cards from your resources: Smuggle, Plot, and abilities like The Armorer, Osha, Lando, When Has Become Now ----
+function smuggleInfo(d) { const m = (d.tx || '').match(/Smuggle \[(?:\{cost_(\d+)\})?((?:\{\w+\})*)(?:,\s*([^\]]+))?\]/); if (!m) return null; return { c: +(m[1] || 0), as: [...(m[2] || '').matchAll(/\{(\w+)\}/g)].map(x => ASPI[x[1]]).filter(Boolean), extra: (m[3] || '').trim() }; }
+const hasPlot = d => /(^|\n)Plot\b/.test(d.tx || '');
+// ways this resource card can be played right now, each with its cost
+function resPlays(iid) {
+  const x = inst(iid); if (!x || x.z !== 'resource') return []; const sid = iid.split('-')[0]; if (ctrlOf({ sid, x }) !== sid) return []; const d = def(x); const out = [];
+  const myTurn = GAME.meta.phase === 'action' && GAME.meta.active === sid && !pendingTrigs().length;
+  const sm = smuggleInfo(d); if (sm && myTurn) out.push({ mode: 'smuggle', label: 'Smuggle', cost: sm.c + penalty(sid, { as: sm.as }), extra: sm.extra });
+  const pw = GAME.meta.plotw; if (hasPlot(d) && pw && pw.sid === sid && pw.round === GAME.meta.round && (pw.ids || []).includes(iid)) out.push({ mode: 'plot', label: 'Plot', cost: costOf(sid, d) });
+  const fw = GAME.meta.fromres; if (fw && fw.sid === sid && fw.round === GAME.meta.round && fw.phase === GAME.meta.phase) { const ok = fw.kind === 'upgrade' ? d.t === 'Upgrade' : fw.kind === 'unit' ? d.t === 'Unit' : fw.kind === 'plot' ? hasPlot(d) : fw.kind === 'smuggle' ? !!sm : true;
+    const aOk = !fw.aspect || (d.as || []).includes(fw.aspect);
+    if (ok && aOk) { const base = fw.kind === 'smuggle' ? sm.c + penalty(sid, { as: sm.as }) : (d.c || 0) + penalty(sid, { as: (d.as || []).filter(a => a !== fw.ignore) }); out.push({ mode: fw.kind === 'smuggle' ? 'smuggle' : 'ability', label: fw.n, cost: Math.max(0, base - (fw.disc || 0)), extra: fw.kind === 'smuggle' ? sm.extra : '', on: fw.on }); } }
+  return out;
+}
+function playFromRes(iid, mode) {
+  const sid = iid.split('-')[0], x = inst(iid), d = def(x); const opt = resPlays(iid).find(o => o.mode === mode) || resPlays(iid)[0]; if (!opt) { toast('This card can’t be played from your resources right now'); return; }
+  const selfReady = !x.ex; const pay = Math.max(0, opt.cost - (selfReady && opt.cost > 0 ? 1 : 0));
+  if (readyRes(sid).filter(r => r !== iid).length < pay) { toast(`You need ${opt.cost} ready resources (including this card)`); return; }
+  // replace it with the top card of the deck, which enters play exhausted (comp rules 7.5.14G / 7.5.19C)
+  const top = (GAME.seats[sid].deck || [])[0];
+  moveTo(iid, 'hand');
+  if (top) { moveTo(top, 'resource', { ex: true }); log(`${seatName(sid)} resources the top card of their deck to replace it`); }
+  if (opt.mode === 'ability') { const fw = GAME.meta.fromres; mp({ fromres: null }); if (fw?.on) UI.attachOnly = fw.on; }
+  if (opt.mode === 'plot') { const pw = GAME.meta.plotw; mp({ plotw: { ...pw, ids: (pw.ids || []).filter(i => i !== iid) } }); }
+  log(`${seatName(sid)} plays ${cname(iid)} from their resources (${opt.label}${opt.extra ? `, also: ${opt.extra}` : ''})`);
+  if (opt.extra) toast(`Also pay by hand: ${opt.extra}`);
+  playCard(iid, pay, opt.cost);
+  if (opt.mode === 'smuggle') { fireFor(iid, 'When played using Smuggle', sid); watch(l => l === 'when you play a card using smuggle', sid); }
+  watch(l => l === 'when you play a card from your resources', sid);
+}
+function openPlot(sid) { const ids = zoneList(sid, 'resource').filter(i => hasPlot(def(inst(i)))); mp({ plotw: { sid, round: GAME.meta.round, ids } }); if (ids.length && !isBot(sid)) announce(`Plot: ${seatName(sid)} may play ${ids.map(i => cname(i)).join(', ')} from their resources. Open your resources and use “▶ Play with Plot”.`, ids); }
+function attachOnlyList(on, sid) { const us = unitsOf(sid); if (on === 'entered') return us.filter(o => o.x.pr === GAME.meta.round || o.x.ent === phaseKey()).map(o => o.iid); return us.map(o => o.iid); }
 function playWatch(sid, kind, iid) { watch((l, s) => l === `when you play a${kind === 'event' || kind === 'upgrade' ? 'n' : ''} ${kind}` || l === 'when you play a card' || (kind === 'unit' && l === 'when you play another unit') || l === `when you play or create a ${kind}`, sid); }
 function deployLeader(iid) {
   const x = inst(iid), c = BY[x.c], sid = iid.split('-')[0]; const ar = (c.b?.ar || c.ar || ['Ground'])[0].toLowerCase();
-  setCard(iid, { side: 'U', z: ar, ex: false, epic: true, k: nk() }); log(`${seatName(sid)} deploys ${c.n}`); fireFor(iid, 'When Deployed', sid); watch(l => l === 'when you deploy a leader', sid);
+  setCard(iid, { side: 'U', z: ar, ex: false, epic: true, k: nk() }); log(`${seatName(sid)} deploys ${c.n}`); fireFor(iid, 'When Deployed', sid); watch(l => l === 'when you deploy a leader', sid); openPlot(sid);
 }
 function attach(up, target) {
   const tx = inst(target); if (!tx) return; const tsid = target.split('-')[0];
@@ -851,6 +884,9 @@ const NUMW = { a: 1, an: 1, two: 2, three: 3 };
 const num = s => NUMW[String(s).toLowerCase()] ?? (+String(s).replace(/\D/g, '') || 1);
 function readFx(body) {
   body = String(body || '').replace(/\u2011/g, '-');
+  const pr = body.match(/play an?\s*(upgrade|unit|card with Plot|card using Smuggle|\{(\w+)\}\s*unit|card) from your resources(?: on (a unit that entered play this phase|a friendly unit))?(?: \(paying its cost\))?(?:,? ignoring its\s*\{(\w+)\}\s*aspect penalties)?\.?(?:\s*It costs\s*\{cost_(\d+)\}\s*less\.?)?(?:\s*If you do, (?:you may )?resource (?:the top card of your deck|a card from your hand)\.?)?/i)
+    || body.match(/play a (card using Smuggle)()()()\.\s*It costs\s*\{cost_(\d+)\}\s*less\./i);
+  if (pr) { const kw = pr[1].toLowerCase(); return { k: 'playres', txt: pr[0], kind: /upgrade/.test(kw) ? 'upgrade' : /plot/.test(kw) ? 'plot' : /smuggle/.test(kw) ? 'smuggle' : /unit/.test(kw) ? 'unit' : 'any', aspect: pr[2] ? ASPI[pr[2]] : null, on: /entered play/.test(pr[3] || '') ? 'entered' : pr[3] ? 'friendly' : null, ignore: pr[4] ? ASPI[pr[4]] : null, disc: pr[5] ? +pr[5] : 0, pre: body.slice(0, pr.index), rest: body.slice(pr.index + pr[0].length) }; }
   const ar = body.match(/choose an arena(?: \((?:ground or space)\))?\.\s*([\s\S]+)$/i); if (ar) return { k: 'arena', harm: true, txt: ar[0], then: ar[1].trim(), pre: body.slice(0, ar.index), rest: '' };
   const dc = readDecide(body); if (dc) return dc;
   const aw = readAttackWith(body); if (aw) return aw;
@@ -938,6 +974,7 @@ function fxLabel(e) {
     buff: `Give ${e.bp >= 0 ? '+' : ''}${e.bp}/${e.bh >= 0 ? '+' : ''}${e.bh} this phase`, bounce: 'Return it to hand', token: `Create ${e.n} ${TOKENS[e.kind]?.n || 'token'}${e.n > 1 ? 's' : ''}` };
   Object.assign(L, { dmgref: `Deal ${e.n} damage to it`, shieldref: 'Give it a Shield', expref: `Give it ${e.n} Experience`, exhaustref: 'Exhaust it', readyref: 'Ready it', buffref: `Give it ${e.bp >= 0 ? '+' : ''}${e.bp}/${e.bh >= 0 ? '+' : ''}${e.bh} this phase`, buffself: `This unit gets ${e.bp >= 0 ? '+' : ''}${e.bp}/${e.bh >= 0 ? '+' : ''}${e.bh} this phase` });
   if (e.k === 'readyself') return 'Ready this unit';
+  if (e.k === 'playres') return `Play ${e.kind === 'upgrade' ? 'an upgrade' : e.kind === 'unit' ? 'a unit' : e.kind === 'plot' ? 'a Plot card' : e.kind === 'smuggle' ? 'a card with Smuggle' : 'a card'} from your resources`;
   if (e.k === 'arena') return 'Choose an arena'; if (e.k === 'arenapow') return `Choose the friendly unit that deals damage (${e.z} arena)`; if (e.k === 'weak') return 'Give a Weakness token';
   if (e.upto) return `${e.k === 'dmg' ? `Deal ${e.n} damage` : e.k === 'shield' ? 'Give a Shield' : `Give ${e.n} Experience`} (${e.upto - e.left + 1} of up to ${e.upto})`;
   return L[e.k] || e.k;
@@ -972,6 +1009,7 @@ function applyFx2(sid, e, t, srcName, src) {
     case 'expself': setCard(src, { xp: (inst(src).xp || 0) + e.n }); log(`${srcName}: gets ${e.n} Experience`); break;
     case 'exhaust': for (const i of each) { setCard(i, { ex: true }); log(`${srcName}: exhausts ${cname(i)}`); } break;
     case 'ready': setCard(t, { ex: false }); log(`${srcName}: readies ${cname(t)}`); break;
+    case 'playres': { mp({ fromres: { sid, kind: e.kind, aspect: e.aspect, on: e.on, ignore: e.ignore, disc: e.disc, n: srcName, round: GAME.meta.round, phase: GAME.meta.phase } }); const ok = zoneList(sid, 'resource').filter(i => resPlays(i).some(o => o.label === srcName)); announce(ok.length ? `${srcName}: ${seatName(sid)} may play ${ok.map(cname).join(', ')} from their resources. Open your resources and use “▶ Play with ${srcName}”.` : `${srcName}: no card in ${seatName(sid)}’s resources can be played this way.`, ok); if (!ok.length) mp({ fromres: null }); break; }
     case 'readyself': if (src && inst(src)) { setCard(src, { ex: false }); log(`${srcName}: readies itself`); } break;
     case 'readyres': { const ex = zoneList(sid, 'resource').filter(r => inst(r).ex).slice(0, e.n); const cards = {}; for (const r of ex) cards[r] = { ex: false }; if (ex.length) sp(sid, { cards }); log(`${srcName}: readies ${ex.length} resource${ex.length === 1 ? '' : 's'}`); break; }
     case 'buff': for (const i of each.filter(i => !(e.harm && immune(i, 'buff', sid)))) { const x = inst(i); setCard(i, { bp: (x.bp || 0) + e.bp, bh: (x.bh || 0) + e.bh }); log(`${srcName}: ${cname(i)} gets ${e.bp >= 0 ? '+' : ''}${e.bp}/${e.bh >= 0 ? '+' : ''}${e.bh} for this phase`); kill(i); } break;
@@ -1644,7 +1682,7 @@ function aiTick() {
   AI.timer = setTimeout(() => { AI.timer = 0; if (!GAME || AI.paused) return; const mm = GAME.meta; if (mm.phase !== m.phase || (mm.phase === 'action' && mm.active !== sid)) return aiTick(); withSeat(sid, job); aiTick(); }, ls.get('ts-aispeed', 900));
 }
 
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
 
 // ---------- views ----------
 let VIEW = 'play';
@@ -1796,7 +1834,7 @@ function boardHTML(sid, big) {
   return `<section class="board ${act ? 'act' : ''} ${s.elim ? 'elim' : ''}" data-seat="${sid}" style="border-top:4px solid ${SEATCOL[sid]}">${ART() ? artLayer(s.leaders?.[0] && leaderArt(s.leaders[0]), 'lead') : ''}
   <div class="bhead"><span class="who">${esc(seatName(sid))}</span>${m.init === sid ? '<span class="pill" title="Has the initiative">☀ initiative</span>' : ''}${took.map(k => `<span class="pill">took ${esc(k)}</span>`).join('')}${st}<span class="muted">${esc(s.deckName || '')}</span>${s.force ? '<span class="pill">The Force</span>' : ''}${s.credits ? `<span class="pill">${esc(s.credits)} credits</span>` : ''}</div>
   ${s.elim ? '' : `<div class="bstrip">${zoneList(sid, 'base').map(i => cardTile(i)).join('')}${zoneList(sid, 'leader').map(i => cardTile(i)).join('')}
-  <div class="res" data-act="res" data-s="${sid}" data-drop="resource" data-seat="${sid}" title="Resources"><span class="muted">Resources</span><b>${r.ready}/${r.all}</b><span class="muted">ready</span></div>
+  <div class="res" data-act="res" data-s="${sid}" data-drop="resource" data-seat="${sid}" title="Resources"><span class="muted">Resources</span><b>${r.ready}/${r.all}</b><span class="muted">ready</span>${mine(sid) && zoneList(sid, 'resource').some(i => resPlays(i).length) ? '<span class="resplayable">▶ playable</span>' : ''}</div>
   <div class="pile" data-act="deck" data-s="${sid}" data-drop="deck" data-seat="${sid}"><span><b>${dk}</b>deck</span></div>
   <div class="pile disc" data-act="disc" data-s="${sid}" data-drop="discard" data-seat="${sid}"><span><b>${dc.length}</b>discard${dc.length ? `<br><span class="muted" style="font-size:10px">${esc(def(inst(dc[dc.length - 1])).n)}</span>` : ''}</span></div>
   ${viewer ? '' : `<div class="pile disc" data-drop="hand" data-seat="${sid}"><span><b>${hand}</b>in hand</span></div>`}</div>
@@ -1877,6 +1915,7 @@ function detailHTML() {
   if (x.z === 'up') a.push(ctl('Power bonus', 'mp', x.mp), ctl('HP bonus', 'mh', x.mh), B('to-discard', 'Defeat (discard)'), B('to-hand', 'Return to hand'), B('reattach', 'Move to another unit'));
   if (x.z === 'captured') { h += `<div><b>⛓ Captured, face down under ${esc(cname(x.at))}.</b> It stays out of play until it’s rescued, or until that unit leaves play.</div>`; a.push(B('rescue', 'Rescue'), B('to-discard', 'Discard')); }
   if (x.z === 'base') { a.push(ctl('Damage', 'd', x.d), B('heal5', 'Heal 5'), B('dmg5', '5 damage')); }
+  if (x.z === 'resource') for (const o of resPlays(iid)) a.push(`<button class="sm pri" data-act="resplay" data-m="${o.mode}">▶ Play with ${esc(o.label)} (${o.cost})</button>`);
   if (x.z === 'resource') a.push(B('exh', x.ex ? 'Ready' : 'Exhaust'), B('to-hand', 'To hand (Smuggle)'), B('to-discard', 'Discard'), B('to-ground', 'Play to ground'), B('to-space', 'Play to space'));
   if (x.z === 'discard') a.push(B('to-hand', 'To hand'), B('to-deck', 'Top of deck'), B('to-deckb', 'Bottom of deck'), B('to-ground', 'Play to ground'), B('to-space', 'Play to space'), B('to-resource', 'Resource'));
   if (x.z === 'deck') a.push(B('to-hand', 'To hand'), B('to-discard', 'Discard'), B('to-ground', 'Play to ground'), B('to-space', 'Play to space'), B('to-resource', 'Resource'), B('to-deckb', 'Bottom of deck'));
@@ -1893,7 +1932,7 @@ function detailHTML() {
 function modal(html) { const m = $('#modal'); m.innerHTML = `<div class="box">${html}<div class="row"><button data-act="mclose">Close</button></div></div>`; m.hidden = false; }
 function mclose() { $('#modal').hidden = true; $('#modal').innerHTML = ''; $('#modal').classList.remove('atk'); if (UI.atk) { UI.atk = null; decorate(); } }
 function listModal(title, sid, ids, acts, note = '') {
-  modal(`<h3>${esc(title)}</h3>${note ? `<p class="muted">${esc(note)}</p>` : ''}<div class="mlist">${ids.map(i => { const d = def(inst(i)); return `<div class="it"><span><span class="ic">${esc(d.c ?? '')}</span> <b>${esc(d.n)}</b>${d.s ? ', ' + esc(d.s) : ''} <span class="muted">${esc(d.t)}</span></span><span class="row">${acts.map(([a, t]) => `<button class="sm" data-act="m-${a}" data-i="${esc(i)}">${t}</button>`).join('')}<button class="sm" data-act="m-show" data-i="${esc(i)}">Read</button></span></div>`; }).join('') || '<p class="muted">Nothing here.</p>'}</div>`);
+  modal(`<h3>${esc(title)}</h3>${note ? `<p class="muted">${esc(note)}</p>` : ''}<div class="mlist">${ids.map(i => { const d = def(inst(i)); return `<div class="it"><span><span class="ic">${esc(d.c ?? '')}</span> <b>${esc(d.n)}</b>${d.s ? ', ' + esc(d.s) : ''} <span class="muted">${esc(d.t)}</span></span><span class="row">${title === 'Resources' ? resPlays(i).map(o => `<button class="sm pri" data-act="m-resplay" data-m="${o.mode}" data-i="${esc(i)}">▶ Play with ${esc(o.label)} (${o.cost})</button>`).join('') : ''}${acts.map(([a, t]) => `<button class="sm" data-act="m-${a}" data-i="${esc(i)}">${t}</button>`).join('')}<button class="sm" data-act="m-show" data-i="${esc(i)}">Read</button></span></div>`; }).join('') || '<p class="muted">Nothing here.</p>'}</div>`);
 }
 function deckModal(sid) {
   const mineS = mine(sid);
@@ -1987,7 +2026,7 @@ function decorate() {
   if (md?.kind === 'trigmove') { const tr = pendingTrigs().find(x => x.id === md.id); if (tr) { const e = trigFx(tr); add(tr.src, 'glow-src'); if (md.pick) { add(md.pick, 'glow-tgt'); moveDests(e, tr.s, md.pick, tr.src).forEach(t => add(t, 'glow-ok')); } else moveSources(e, tr.s, tr.src).forEach(t => add(t, 'glow-trig')); } }
   if (DRAG && UI.dragDests) UI.dragDests.forEach(t => add(t, 'glow-ok'));
   if (['pilot', 'ldpilot'].includes(md?.kind)) pilotTargets(md.iid.split('-')[0]).forEach(t => add(t, 'glow-ok'));
-  if (md?.kind === 'attach') allCards().filter(o => ['ground', 'space'].includes(o.x.z)).forEach(o => add(o.iid, 'glow-ok'));
+  if (md?.kind === 'attach') allCards().filter(o => ['ground', 'space'].includes(o.x.z) && (!md.only || md.only.includes(o.iid))).forEach(o => add(o.iid, 'glow-ok'));
   const pt = pendingTrigs()[0]; if (pt && !md && inst(pt.src)) add(pt.src, 'glow-src');
   const fl = UI.arrow && UI.arrow.until > now ? UI.arrow : null; const pa = GAME.meta.patk || UI.atk || fl;
   if (pa && inst(pa.a) && inst(pa.t)) { add(pa.a, 'glow-src'); add(pa.t, 'glow-tgt'); arrow = { a: pa.a, t: pa.t }; }
@@ -2027,6 +2066,7 @@ function clickCard(iid) {
   if (UI.mode) {
     const md = UI.mode;
     if (md.kind === 'attack' && iid !== md.iid && (['ground', 'space', 'base'].includes(x.z))) { UI.mode = null; attackModal(md.iid, iid); return; }
+    if (md.kind === 'attach' && md.only && !md.only.includes(iid)) { toast('Pick one of the glowing units'); return; }
     if (md.kind === 'attach' && ['ground', 'space', 'base'].includes(x.z) && iid !== md.iid) { act(() => { attach(md.iid, iid); const us = md.iid.split('-')[0]; fireFor(md.iid, 'When Played', us); playWatch(us, 'upgrade', md.iid); }); if (md.paid) log(`(${md.paid.trim()})`); UI.mode = null; UI.sel = md.iid; schedule(); return; }
     if (md.kind === 'trigmove') {
       const tr = pendingTrigs().find(t => t.id === md.id); if (!tr) { UI.mode = null; return schedule(); } const e = trigFx(tr);
@@ -2094,6 +2134,7 @@ async function handle(a, el, e) {
     case 'copylink': if (WEB && NET.code) { const l = joinLink(NET.code); try { await navigator.clipboard.writeText(l); toast('Link copied. Send it to your friends.'); } catch { toast('Copy this link: ' + l, 10000); } return; } try { await navigator.clipboard.writeText(location.href.split('#')[0] + '#table-' + GAME.id); toast('Link copied. Friends open it to join.'); } catch { toast('Copy this page’s link and add #table-' + GAME.id); } return;
     case 'chdeck': return changeDeck($('#chdeck').value);
     case 'undo': if (!GAME.store.undo()) toast('Nothing to undo'); return;
+    case 'resplay': { const m = el.dataset.m; UI.sel = null; return act(() => playFromRes(iid, m)); }
     case 'cancelmode': UI.mode = null; return schedule();
     case 'mull': return act(() => mulligan(v));
     case 'setupdone': sp(v, { setup: 2 }); log(`${seatName(v)} is ready`); return;
@@ -2146,6 +2187,7 @@ async function handle(a, el, e) {
       act(() => { if (z === 'exh') setCard(i, { ex: !inst(i).ex }); else if (z === 'top' || z === 'bottom') moveTo(i, 'deck', { bottom: z === 'bottom' }); else moveTo(i, z, { ex: z === 'resource' ? false : undefined }); if (z !== 'exh') log(`${seatName(sid)}: ${from === 'deck' && (z === 'hand' || z === 'top' || z === 'bottom' || z === 'resource') ? 'a card' : n} ${from} → ${z}`); });
       el.closest('.it')?.remove(); return;
     }
+    case 'm-resplay': { const i = el.dataset.i, m = el.dataset.m; mclose(); return act(() => playFromRes(i, m)); }
     case 'm-tok': { const n = Math.max(1, Math.min(10, +$('#tn').value || 1)); act(() => createToken(v, el.dataset.k, n, $('#tex').checked)); return mclose(); }
     case 'm-tokc': { const n = Math.max(1, Math.min(10, +$('#tn').value || 1)); const cu = { n: $('#tcn').value.trim().slice(0, 40) || 'Token', p: +$('#tcp').value || 0, h: +$('#tch').value || 1, ar: [$('#tca').value], t: 'Token Unit' }; act(() => createToken(v, 'custom', n, $('#tex').checked, cu)); return mclose(); }
     case 'm-force': act(() => { const f = !GAME.seats[v].force; sp(v, { force: f }); log(`${seatName(v)} ${f ? 'gains' : 'uses'} the Force`); }); return tokenModal();
