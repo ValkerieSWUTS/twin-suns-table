@@ -802,14 +802,14 @@ const FX2 = [
   { k: 'healunit', re: new RegExp(`Heal (\\d+) damage from (an?|another|each) ${WORDS}unit`, 'i') },
   { k: 'healself', re: /Heal (\d+) damage from this unit/i },
   { k: 'shield', re: new RegExp(`Give (an?|\\d+) Shield tokens? to (an?|another|each) ${WORDS}unit`, 'i') },
-  { k: 'shieldself', re: /Give (an?|\d+) Shield tokens? to this unit/i },
+  { k: 'shieldself', re: /Give (an?|\d+) Shield tokens? to (?:this unit|him|her)\b/i },
   { k: 'exp', re: new RegExp(`Give (an?|\\d+|two) Experience tokens? to (an?|another|each) ${WORDS}unit`, 'i') },
-  { k: 'expself', re: /Give (an?|\d+|two) Experience tokens? to this unit/i },
+  { k: 'expself', re: /Give (an?|\d+|two) Experience tokens? to (?:this unit|him|her)\b/i },
   { k: 'exhaust', re: new RegExp(`Exhaust (an?|another|each) ${WORDS}unit`, 'i'), harm: true },
   { k: 'ready', re: new RegExp(`Ready (an?|another) ${WORDS}unit`, 'i') },
   { k: 'readyres', re: /Ready (a|\d+|up to \d+) resources?/i },
   { k: 'buff', re: new RegExp(`Give (an?|another|each) ${WORDS}unit ([+\\-–]\\d+)\\/([+\\-–]\\d+) for this phase`, 'i') },
-  { k: 'bounce', re: new RegExp(`Return an? ${WORDS}unit(?: with (\\d+) or less (power|cost|HP))? to its owner's hand`, 'i'), harm: true },
+  { k: 'bounce', re: new RegExp(`Return an? ${WORDS}unit(?: (?:with|that costs) (\\d+) or less( power| cost| HP)?)? to its owner's hand`, 'i'), harm: true },
   { k: 'token', re: /Create (an?|\d+|two|three) (TIE Fighter|X-Wing|Battle Droid|Clone Trooper|Spy)s? tokens?/i },
 ];
 const NUMW = { a: 1, an: 1, two: 2, three: 3 };
@@ -836,7 +836,7 @@ function readFx(body) {
       case 'shieldself': case 'expself': Object.assign(e, { n: num(g[0]), self: true }); break;
       case 'exhaust': case 'ready': Object.assign(e, { each: /each/i.test(g[0]), other: /another/i.test(g[0]), w: g[1] || '' }); break;
       case 'buff': Object.assign(e, { each: /each/i.test(g[0]), other: /another/i.test(g[0]), w: g[1] || '', bp: +g[2].replace('–', '-'), bh: +g[3].replace('–', '-') }); break;
-      case 'bounce': Object.assign(e, { w: g[0] || '', lim: g[1] ? +g[1] : null, by: (g[2] || '').toLowerCase() }); break;
+      case 'bounce': Object.assign(e, { w: g[0] || '', lim: g[1] ? +g[1] : null, by: (g[2] || (/that costs/i.test(m[0]) ? 'cost' : '')).trim().toLowerCase() }); break;
       case 'token': Object.assign(e, { n: num(g[0]), kind: { 'tie fighter': 'tie', 'x-wing': 'xwing', 'battle droid': 'droid', 'clone trooper': 'clone', spy: 'spy' }[g[1].toLowerCase()] }); break;
     }
     return e;
@@ -1135,6 +1135,60 @@ function aiDecide(f) {
   };
   let best = null; f.opts.forEach((o, i) => { const c = cost(o); if (!best || c.v < best.v) best = { i, ...c }; }); return best;
 }
+// ---- board-state conditions: "If you control a {cunning} unit, … instead" ----
+function ctlUnits(sid) { return allCards().filter(o => ['ground', 'space'].includes(o.x.z) && ctrlOf(o) === sid); }
+function hasTraitW(d, t) { t = t.toLowerCase(); return (d.tr || []).some(x => x.toLowerCase() === t); }
+// true / false, or null when the condition isn't one we can read
+function evalControl(sid, cond, src) {
+  let c = String(cond).trim().replace(/\u2011/g, '-');
+  { const parts = c.split(/ or (?=an? |another )/); if (parts.length > 1 && !/\{/.test(c)) { const r = parts.map(x => evalControl(sid, x, src)); return r.includes(true) ? true : r.includes(null) ? null : false; } } const us = ctlUnits(sid), other = /^another\b/i.test(c); const pool = other ? us.filter(u => u.iid !== src) : us;
+  let m;
+  if ((m = c.match(/^(?:an?|another)\s*((?:\{\w+\}\s*(?:or\s*)?)+)\s*unit$/i))) { const as = [...m[1].matchAll(/\{(\w+)\}/g)].map(x => ASPI[x[1]]); return pool.some(u => (def(u.x).as || []).some(a => as.includes(a))); }
+  if ((m = c.match(/^(\d+) or more ([A-Za-z ]+?) units(?: \(including this one\))?$/i))) return pool.filter(u => hasTraitW(def(u.x), m[2])).length >= +m[1];
+  if ((m = c.match(/^(?:(\d+) or more|at least (\d+)) units(?: \(including this one\))?$/i))) return pool.length >= +(m[1] || m[2]);
+  if ((m = c.match(/^no other ([A-Za-z ]+?) units$/i))) return !us.some(u => u.iid !== src && hasTraitW(def(u.x), m[1]));
+  if (/^no token units$/i.test(c)) return !us.some(u => u.x.tok);
+  if (/^exactly one unit$/i.test(c)) return us.length === 1;
+  if ((m = c.match(/^a unit with (\d+) or more power$/i))) return pool.some(u => stats(u.iid).p >= +m[1]);
+  if ((m = c.match(/^a non-\s*\{(\w+)\}\s*unit$/i))) return pool.some(u => !(def(u.x).as || []).includes(ASPI[m[1]]));
+  if ((m = c.match(/^an?\s*\{(\w+)\}\s*leader or base$/i))) { const a = ASPI[m[1]], S = GAME.seats[sid]; return [S.base, S.leader, S.leader2].filter(Boolean).some(id => (BY[id]?.as || []).includes(a)) || allCards().some(o => ctrlOf(o) === sid && o.x.z === 'leader' && (BY[o.x.c]?.as || []).includes(a)); }
+  if (/^an? leader unit$/i.test(c)) return pool.some(u => BY[u.x.c]?.t === 'Leader');
+  if (/^(?:a|another) damaged unit$/i.test(c)) return pool.some(u => u.x.d > 0);
+  if (/^(?:an|another) exhausted unit$/i.test(c)) return pool.some(u => u.x.ex);
+  if ((m = c.match(/^a unit that costs (\d+) or less$/i))) return pool.some(u => (def(u.x).c || 0) <= +m[1]);
+  if ((m = c.match(/^a unit with (\d+) or more remaining HP$/i))) return pool.some(u => stats(u.iid).rem >= +m[1]);
+  if (/^a unit in each arena$|^a ground unit and a space unit$/i.test(c)) return pool.some(u => u.x.z === 'ground') && pool.some(u => u.x.z === 'space');
+  if ((m = c.match(/^an? ([A-Za-z ]+?) base$/i))) { const b = BY[GAME.seats[sid].base]; return !!b && (hasTraitW(b, m[1]) || (b.n || '').toLowerCase().includes(m[1].toLowerCase())); }
+  if ((m = c.match(/^(\d+) or more resources$/i))) return resCount(sid).all >= +m[1];
+  if (/^fewer resources than an opponent$/i.test(c)) return opps(sid).some(o => resCount(o).all > resCount(sid).all);
+  if (/^more space units than an opponent$/i.test(c)) return opps(sid).some(o => unitsOf(o).filter(u => u.x.z === 'space').length < us.filter(u => u.x.z === 'space').length);
+  if (/^fewer units \(including this one\) than an opponent$/i.test(c)) return opps(sid).some(o => unitsOf(o).length > us.length);
+  if (/^more units than (?:the defending player|that opponent)$/i.test(c)) { const pa = GAME.meta.patk; const o = pa ? pa.t.split('-')[0] : null; return o ? us.length > unitsOf(o).length : null; }
+  if ((m = c.match(/^([A-Z][\w' -]+?)(?: \(as an? [^)]*\))?$/)) && BY && Object.values(BY).some(d => (d.n || '').toLowerCase() === m[1].toLowerCase())) { const nm = m[1].toLowerCase(); return allCards().some(o => ctrlOf(o) === sid && ['ground', 'space', 'leader', 'up'].includes(o.x.z) && (BY[o.x.c]?.n || '').toLowerCase() === nm); }
+  if ((m = c.match(/^(?:an?|another) ([A-Za-z ]+?) unit$/i))) return pool.some(u => hasTraitW(def(u.x), m[1]));
+  return null;
+}
+const nums = t => [...String(t).matchAll(/[+\-–]?\d+/g)].map(x => x[0]);
+function swapNums(a, b) { const na = nums(a), nb = nums(b); if (!na.length || na.length !== nb.length) return null; let i = 0; return a.replace(/[+\-–]?\d+/g, () => nb[i++]); }
+// rewrite an effect for the current board: pick the "instead" version, or drop an unmet "If you control …," clause
+function applyConditions(body, sid, src) {
+  let b = String(body || '').replace(/\u2011/g, '-'), note = '';
+  const m = b.match(/^(.*?)\s*If you control ((?:[^,(]|\([^)]*\))+?), (.+?) instead\.?(\s.*)?$/s);
+  if (m) { const ok = evalControl(sid, m[2], src); const cond = m[2].replace(/\{(\w+)\}/g, (q, a) => ' ' + ASPI[a] + ' ').replace(/\s+/g, ' ').trim().replace(/\ba (?=[AEIOU])/g, 'an ');
+    if (ok === null) return { body: b, note: `Check by hand: “If you control ${cond}”` };
+    if (ok) { const alt = m[3].trim(); const strong = readFx(alt.replace(/^you may /i, '')) && /unit|base|Experience|damage|card/i.test(alt) ? alt : swapNums(m[1], alt) || alt; b = strong + '.' + (m[4] || ''); note = `You control ${cond}: the stronger effect applies.`; }
+    else { b = m[1] + (m[4] || ''); note = `You don’t control ${cond}: the basic effect applies.`; }
+    return { body: b.trim(), note };
+  }
+  const n = b.match(/^(.*?)If you control ((?:[^,(]|\([^)]*\))+?), (.+)$/s);
+  if (n && !/instead/.test(n[3])) { const ok = evalControl(sid, n[2], src); const cond = n[2].replace(/\{(\w+)\}/g, (q, a) => ' ' + ASPI[a] + ' ').replace(/\s+/g, ' ').trim().replace(/\ba (?=[AEIOU])/g, 'an ');
+    if (ok === null) return { body: b, note: `Check by hand: “If you control ${cond}”` };
+    if (ok) return { body: (n[1] + n[3]).trim(), note: `You control ${cond}: condition met.` };
+    const before = n[1].trim(); return { body: before, note: `You don’t control ${cond}: that part has no effect.`, none: !before }; }
+  return { body: b, note };
+}
+// mandatory effects with nothing to choose are applied at once
+const AUTO_KINDS = ['expself', 'shieldself', 'healself', 'draw', 'token', 'readyres', 'heal', 'dmgself'];
 // ---- the queue ----
 function pendingTrigs() { return Object.entries(GAME?.meta?.trig || {}).filter(([, t]) => t).sort((a, b) => a[1].k - b[1].k).map(([id, t]) => ({ id, ...t })); }
 function fire(list, sid) {
@@ -1142,6 +1196,10 @@ function fire(list, sid) {
     const tr = { s: sid, src: a.src, n: a.n, lab: a.lab, body: a.body, k: nk(), ...(a.fx ? { fx: a.fx } : {}), ...(a.note ? { note: a.note } : {}) };
     const pa = GAME.meta.patk; if (/^The defending player/i.test(a.body) && pa && pa.a === a.src) { const tx = inst(pa.t); const dsid = tx ? (tx.z === 'base' ? pa.t.split('-')[0] : ctrlOf({ sid: pa.t.split('-')[0], x: tx })) : null; if (dsid && dsid !== sid) { tr.srcCtl = sid; tr.s = sid = dsid; } }
     if (isBot(tr.s) && aiLevel()) { withSeat(tr.s, () => aiResolveTrig(tr)); continue; }
+    if (!tr.fx && !/^(You may|If )/i.test(tr.body) && !/\bmay\b/i.test(applyConditions(tr.body, tr.s, tr.src).body.split('.')[0])) { const e = trigFx(tr);
+      if (e?.k === 'none') { announce(`${tr.n} (${tr.lab}): ${e.note}`); continue; }
+      const whole = e && AUTO_KINDS.includes(e.k) && e.txt && applyConditions(tr.body, tr.s, tr.src).body.replace(/\(.*?\)/g, '').replace(/[.\s]+$/, '').trim().toLowerCase() === e.txt.replace(/[.\s]+$/, '').trim().toLowerCase();
+      if (whole) { applyFx2(tr.s, e, null, tr.n, tr.src); announce(`${tr.n} (${tr.lab}): ${fxLabel(e)}${e.cnote ? ' — ' + e.cnote : ''}`, inst(tr.src) ? [tr.src] : []); continue; } }
     const id = 'tr' + rid(5); mp({ trig: { [id]: tr } }); log(`⚡ ${a.n} — ${a.lab}: waiting for ${seatName(sid)}`);
   }
 }
@@ -1156,7 +1214,7 @@ function watch(test, sid) {
   }
 }
 function aiResolveTrig(tr) {
-  const sid = tr.s; const e = trigFx(tr);
+  const sid = tr.s; const e = trigFx(tr); if (e?.k === 'none') { log(`↳ ${tr.n} (${tr.lab}): ${e.note}`); return; }
   if (!e || !tr.fx && /^If /i.test(tr.body) && !/^If you do/i.test(tr.body)) { log(`↳ ${tr.n} (${tr.lab}): ${tr.body.slice(0, 140)} — not automated, skipped`); return; }
   if (e.k === 'decide2') { const d = aiDecide(e); return applyDecision(e, d.i, d.t); }
   if (e.k === 'pickopp') { return sendDecision(e.actor, e.e, tr.src, tr.n, rivalOf(e.actor)); }
@@ -1365,7 +1423,7 @@ function aiTick() {
   AI.timer = setTimeout(() => { AI.timer = 0; if (!GAME || AI.paused) return; const mm = GAME.meta; if (mm.phase !== m.phase || (mm.phase === 'action' && mm.active !== sid)) return aiTick(); withSeat(sid, job); aiTick(); }, ls.get('ts-aispeed', 900));
 }
 
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
 
 // ---------- views ----------
 let VIEW = 'play';
@@ -1670,7 +1728,7 @@ function attackModal(a, t) {
 function humanAttack(a, t, ap, dp, ow, rs, sab) { startAttack(a, t, { ap, dp, ow, rs, sab }); }
 
 // ---------- trigger prompt, glow and attack arrow ----------
-function trigFx(tr) { if (tr.fx) return { ...tr.fx }; const e = readFx(String(tr.body || '').replace(/^You may /i, '')); if (e) { e.srcCtl = tr.srcCtl; if (e.nfn === 'drawn') e.n = drawnThisPhase(tr.s); } return e; }
+function trigFx(tr) { if (tr.fx) return { ...tr.fx }; const cd = applyConditions(tr.body, tr.s, tr.src); if (cd.none) return { k: 'none', note: cd.note }; const e = readFx(cd.body.replace(/^You may /i, '')); if (e) { e.srcCtl = tr.srcCtl; e.cnote = cd.note; if (e.nfn === 'drawn') e.n = drawnThisPhase(tr.s); } return e; }
 const trigCtx = id => UI.mode?.kind === 'trig' && UI.mode.id === id ? UI.mode : {};
 function canResolve(tr) { return GAME.local || tr.s === GAME.view; }
 function annHTML() { const a = GAME.meta.ann; return a ? `<div class="ann"><span>📣 ${esc(a.text)}</span><button class="sm" data-act="ann-ok">OK</button></div>` : ''; }
@@ -1693,7 +1751,7 @@ function trigHTML() {
     if (!['choicedmg2', 'decide2', 'pickopp'].includes(e?.k)) btn += B('trig-done', 'Done (I resolved it by hand)') + B('trig-skip', /^You may|^If /i.test(tr.body) || tr.lab === 'Ambush' ? 'Skip (decline)' : 'Skip');
   } else btn = `<span class="muted">Waiting for ${esc(seatName(tr.s))} to resolve this…</span>`;
   return `<div class="trig"><div><b>⚡ ${esc(tr.n)} · ${esc(tr.lab)}</b>${tr.s !== GAME.view && GAME.local && !/decides$/.test(tr.lab) ? ` <span class="pill">${esc(seatName(tr.s))} decides</span>` : ''}${ps.length > 1 ? ` <span class="muted">(${ps.length - 1} more waiting)</span>` : ''}${GAME.meta.patk ? ' <span class="muted">· the attack’s damage waits for this</span>' : ''}</div>
-  <div class="tx">${icons(tr.body)}</div>${tr.note ? `<div class="warn">${esc(tr.note)}</div>` : ''}${e?.nfn === 'drawn' ? `<div class="muted">Cards drawn this phase: ${e.n}</div>` : ''}${me && e && !/^Done/.test(btn) && (/^If /i.test(tr.body)) ? '<div class="muted">Check the condition before applying.</div>' : ''}<div class="row">${btn}</div></div>`;
+  <div class="tx">${icons(tr.body)}</div>${tr.note ? `<div class="warn">${esc(tr.note)}</div>` : ''}${e?.nfn === 'drawn' ? `<div class="muted">Cards drawn this phase: ${e.n}</div>` : ''}${e?.cnote || e?.note ? `<div class="cond">🔎 ${esc(e.cnote || e.note)}</div>` : ''}${me && e && !/^Done/.test(btn) && (/^If /i.test(tr.body)) ? '<div class="muted">Check the condition before applying.</div>' : ''}<div class="row">${btn}</div></div>`;
 }
 const GLOWS = ['glow-ok', 'glow-trig', 'glow-tgt', 'glow-src'];
 function decorate() {
