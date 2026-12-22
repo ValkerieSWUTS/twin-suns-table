@@ -76,6 +76,32 @@ function zoomAt(e) {
   z.style.left = Math.max(8, x) + 'px'; z.style.top = y + 'px';
 }
 document.addEventListener('mousemove', zoomAt, { passive: true });
+// Hand hover menu: on your action-phase turn, hovering a hand card offers Play (and Play as pilot), greyed out when you can't afford it.
+let HM_T = null;
+function hideHMenu() { const h = $('#hmenu'); if (h) { h.hidden = true; h.dataset.i = ''; } }
+function hmenuFor(iid) {
+  const m = GAME?.meta; const x = iid && inst(iid); if (!x || x.z !== 'hand' || UI.mode || !m || m.phase !== 'action') return '';
+  const sid = iid.split('-')[0]; if (sid !== m.active || sid !== GAME.view || !mine(sid) || isBot(sid) || pendingTrigs().length || m.patk) return '';
+  const d = def(x), cost = (d.c || 0) + penalty(sid, d), ready = readyRes(sid).length, pen = penalty(sid, d);
+  const can = ready >= cost && (d.t !== 'Upgrade' || ['ground', 'space'].some(z => order().some(o => zoneList(o, z).length)));
+  const kind = d.t === 'Unit' ? `as a ${((d.ar || ['Ground'])[0]).toLowerCase()} unit` : d.t === 'Event' ? 'event' : d.t === 'Upgrade' ? 'upgrade' : '';
+  let h = `<button class="pri" data-act="hplay" data-i="${esc(iid)}" ${can ? '' : 'disabled aria-disabled="true"'} title="${can ? '' : esc(ready < cost ? `Needs ${cost} ready resources (you have ${ready})` : 'No unit to attach it to')}">▶ Play ${kind} <b>${cost}</b>${pen ? ` <small>(+${pen} aspect)</small>` : ''}</button>`;
+  if (pilotInfo(d)) { const pc = pilotCost(sid, d), ok = ready >= pc && pilotTargets(sid).length; h += `<button data-act="pilot" data-i="${esc(iid)}" ${ok ? '' : 'disabled aria-disabled="true"'}>✈ Play as pilot <b>${pc}</b></button>`; }
+  if (!can) h += `<span class="hmwhy">${ready < cost ? `Needs ${cost} ready, you have ${ready}` : 'No unit to attach it to'}</span>`;
+  return h;
+}
+document.addEventListener('mouseover', e => {
+  if (!GAME || VIEW !== 'table') return; const hm = $('#hmenu'); if (!hm) return;
+  if (e.target.closest?.('#hmenu')) { clearTimeout(HM_T); return; }
+  const cd = e.target.closest?.('.hand .cd[data-i]');
+  if (!cd) { clearTimeout(HM_T); HM_T = setTimeout(hideHMenu, 260); return; }
+  clearTimeout(HM_T); const iid = cd.dataset.i; if (hm.dataset.i === iid && !hm.hidden) return;
+  const html = hmenuFor(iid); if (!html) return hideHMenu();
+  hm.innerHTML = html; hm.dataset.i = iid; hm.hidden = false;
+  const r = cd.getBoundingClientRect(), w = hm.offsetWidth, hh = hm.offsetHeight;
+  hm.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px'; hm.style.top = Math.max(8, r.top - hh - 6) + 'px';
+}, { passive: true });
+document.addEventListener('scroll', hideHMenu, { passive: true, capture: true });
 document.addEventListener('mouseleave', () => { const z = $('#zoom'); if (z) z.hidden = true; });
 document.addEventListener('pointerdown', () => { const z = $('#zoom'); if (z) z.hidden = true; }, true);
 const artIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { showBg(e.target); artIO.unobserve(e.target); } }, { rootMargin: '300px' }) : null;
@@ -505,8 +531,8 @@ function live() { return order().filter(s => !GAME.seats[s]?.elim); }
 function nextActive(from) { const o = order(), i = o.indexOf(from); for (let k = 1; k <= o.length; k++) { const s = o[(i + k) % o.length]; const st = GAME.seats[s]; if (st && !st.elim && !st.passed) return s; } return null; }
 function countersLeft() { const c = GAME.meta.cnt || {}; return ['initiative', 'blast', 'plan'].filter(k => !c[k]); }
 function endTurn(sid) {
-  const nx = nextActive(sid); if (!nx) return endPhase();
-  mp({ active: nx, plotw: null, fromres: null }); log(`${seatName(sid)} ends their action. ${seatName(nx)} is up.`);
+  const nx = nextActive(sid); if (GAME.meta.acted) mp({ acted: null }); if (!nx) return endPhase();
+  mp({ active: nx, plotw: null, fromres: null, acted: null }); log(`${seatName(sid)} ends their action. ${seatName(nx)} is up.`);
 }
 function takeCounter(sid, k) {
   const c = GAME.meta.cnt || {}; if (c[k]) return;
@@ -514,7 +540,7 @@ function takeCounter(sid, k) {
   if (k === 'blast') { for (const o of live()) if (o !== sid) { const b = baseOf(o); if (b) damage(b, 1); } log(`${seatName(sid)} takes Blast: 1 damage to each opponent’s base`); }
   else if (k === 'plan') { const got = draw(sid, 1); log(`${seatName(sid)} takes Plan: draws 1, then puts 1 on the bottom`); planModal(sid, got[0]); }
   else log(`${seatName(sid)} takes the Initiative`);
-  const nx = nextActive(sid); if (!nx) endPhase(); else mp({ active: nx });
+  const nx = nextActive(sid); mp({ acted: null }); if (!nx) endPhase(); else mp({ active: nx });
 }
 function passFinal(sid) { sp(sid, { passed: true }); GAME.seats[sid].passed = true; log(`${seatName(sid)} passes`); const nx = nextActive(sid); if (!nx) endPhase(); else mp({ active: nx }); }
 function endPhase() {
@@ -525,7 +551,7 @@ function endPhase() {
 function startRound() {
   if (GAME.meta.elimPending) return gameOver();
   const r = (GAME.meta.round || 0) + 1; let a = GAME.meta.init; if (!a || GAME.seats[a]?.elim) a = live()[0];
-  mp({ phase: 'action', round: r, active: a, cnt: { initiative: null, blast: null, plan: null } });
+  mp({ phase: 'action', round: r, active: a, acted: null, cnt: { initiative: null, blast: null, plan: null } });
   for (const s of order()) sp(s, { passed: false, regroup: false }); log(`— Round ${r}, action phase. ${seatName(a)} has the initiative —`); clearBuffs(); watch(l => l === 'when the action phase starts');
 }
 function gameOver() {
@@ -1724,7 +1750,7 @@ function aiTick() {
   AI.timer = setTimeout(() => { AI.timer = 0; if (!GAME || AI.paused) return; const mm = GAME.meta; if (mm.phase !== m.phase || (mm.phase === 'action' && mm.active !== sid)) return aiTick(); withSeat(sid, job); aiTick(); }, ls.get('ts-aispeed', 900));
 }
 
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, homeArena, arenaBlock, aiAct, aiExec, aiPlots, moves, withSeat, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { penalty, readyRes, hmenuFor, markActed, get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, homeArena, arenaBlock, aiAct, aiExec, aiPlots, moves, withSeat, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
 
 // ---------- views ----------
 let VIEW = 'play';
@@ -1869,7 +1895,7 @@ function cardTile(iid, opts = {}) {
   const x = inst(iid); if (!x) return ''; const d = def(x); const sid = iid.split('-')[0];
   const hidden = opts.hidden; if (hidden) return `<div class="cd back" data-i="${esc(iid)}" title="Face down"></div>`;
   const s = ['ground', 'space', 'leader'].includes(x.z) || x.z === 'base' ? stats(iid) : null;
-  const cls = ['cd', x.ex ? 'ex' : '', x.tok ? 'tok' : '', x.z === 'leader' ? 'leader' : '', x.z === 'base' ? 'base' : '', UI.sel === iid ? 'sel' : ''].join(' ');
+  const cls = ['cd', x.ex ? 'ex' : '', x.tok ? 'tok' : '', x.z === 'leader' ? 'leader' : '', x.z === 'base' ? 'base' : '', UI.sel === iid ? 'sel' : '', UI.rsel?.includes(iid) ? 'rpick' : ''].join(' ');
   let ph = '';
   if (x.z === 'base') ph = `<span class="hpbig">${esc(Math.max(0, d.h - (x.d || 0)))}<small>/${esc(d.h)}</small></span>`;
   else if (d.t === 'Unit' || d.t === 'Leader Unit' || d.t === 'Token Unit' || (x.z === 'leader')) ph = `<span class="ph${s?.aura?.length ? ' aura' : ''}"><span class="p">${esc(s ? s.p : d.p ?? 0)}</span><span class="h">${esc(s ? s.h : d.h ?? 0)}</span></span>`;
@@ -1899,7 +1925,7 @@ function boardHTML(sid, big) {
   ${viewer ? '' : `<div class="pile disc" data-drop="hand" data-seat="${sid}"><span><b>${hand}</b>in hand</span></div>`}</div>
   <div class="zrow"><span class="zlab">Ground</span><div class="zone" data-drop="ground" data-seat="${sid}">${units('ground')}</div></div>
   <div class="zrow"><span class="zlab">Space</span><div class="zone" data-drop="space" data-seat="${sid}">${units('space')}</div></div>`}
-  ${big && viewer && !s.elim ? `<div class="zrow"><span class="zlab">Hand</span><div class="hand" data-drop="hand" data-seat="${sid}">${zoneList(sid, 'hand').map(i => cardTile(i)).join('') || '<span class="muted">Empty hand</span>'}</div></div>` : ''}
+  ${big && viewer && !s.elim ? bannersHTML() : ''}${big && viewer && !s.elim ? `<div class="zrow"><span class="zlab">Hand</span><div class="hand" data-drop="hand" data-seat="${sid}">${zoneList(sid, 'hand').map(i => cardTile(i)).join('') || '<span class="muted">Empty hand</span>'}</div></div>` : ''}
   </section>`;
 }
 function centerHTML() {
@@ -1920,7 +1946,8 @@ function centerHTML() {
   const s = v && GAME.seats[v]; const myTurn = m.phase === 'action' && m.active === v && mine(v);
   let ctl = '';
   if (m.phase === 'setup' && s && mine(v)) {
-    if (s.setup === 1) { const r = resCount(v).all; ctl = `<div><b>Setup:</b> ${s.mull ? '' : '<button data-act="mull">Mulligan (once)</button>'} Resource 2 cards from your hand (click a card, then Resource). <b>${r}/2</b></div>${r >= 2 ? '<button class="pri" data-act="setupdone">I’m ready</button>' : ''}`; }
+    if (s.setup === 1) { const r = resCount(v).all, need = Math.max(0, 2 - r); UI.rsel = (UI.rsel || []).filter(i => inst(i)?.z === 'hand' && i.startsWith(v + '-')).slice(0, need); const k = UI.rsel.length;
+      ctl = `<div><b>Setup:</b> ${s.mull ? '' : '<button data-act="mull">Mulligan (once)</button>'} ${need ? `Click up to ${need} card${need > 1 ? 's' : ''} in your hand to pick ${need > 1 ? 'them' : 'it'}, then press Resource.` : 'You have 2 resources.'} <b>${r}/2</b></div>${need ? `<button class="pri" data-act="rselgo" ${k ? '' : 'disabled'}>Resource ${k ? k + ' selected card' + (k > 1 ? 's' : '') : 'selected cards'}</button>` : '<button class="pri" data-act="setupdone">I’m ready</button>'}`; }
     else ctl = '<span class="muted">Waiting for everyone to finish setup…</span>';
   } else if (m.phase === 'action') {
     const left = countersLeft();
@@ -1942,9 +1969,9 @@ function renderTable() {
   const opps = vi >= 0 ? [...o.slice(vi + 1), ...o.slice(0, vi)] : o.filter(s => s !== v);
   const side = $('.table .side'); const chatVal = $('#chat')?.value || ''; const scroll = window.scrollY;
   const keepSide = side && UI.keepSide;
-  m.innerHTML = `<div class="table"><div class="tmain">${UI.mode ? `<div class="center" style="border-color:var(--sun)"><b>${UI.mode.kind === 'attack' ? 'Attack: click the unit or base to attack' : UI.mode.kind === 'attach' ? 'Attach: click a unit or base' : UI.mode.kind === 'capture' ? 'Capture: click the unit that captures it' : ['pilot', 'ldpilot'].includes(UI.mode.kind) ? 'Piloting: click a friendly vehicle without a pilot' : UI.mode.kind === 'trigmove' ? 'Move an upgrade: drag a glowing upgrade onto a green unit' : UI.mode.kind === 'trig' ? (UI.mode.captor ? 'Click the glowing unit(s) to capture' : 'Choose a target: click a glowing card or base') : ''}</b><button data-act="cancelmode">Cancel</button></div>` : ''}
-  ${annHTML()}${trigHTML()}<div class="opps">${opps.filter(s => GAME.seats[s]).map(s => boardHTML(s)).join('')}</div>${centerHTML()}${v && GAME.seats[v] ? boardHTML(v, true) : ''}</div>
-  <aside class="side">${voiceHTML()}<div class="detail" id="det">${detailHTML()}</div>${logHTML()}</aside></div>`;
+  m.innerHTML = `<div class="table"><div class="tmain">
+  ${v && GAME.seats[v] && !GAME.seats[v].elim ? '' : bannersHTML()}<div class="opps">${opps.filter(s => GAME.seats[s]).map(s => boardHTML(s)).join('')}</div>${centerHTML()}${v && GAME.seats[v] ? boardHTML(v, true) : ''}</div>
+  <aside class="side">${voiceHTML()}${logHTML()}</aside></div>${detPopHTML()}`;
   const ch = $('#chat'); if (ch) ch.value = chatVal; window.scrollTo(0, scroll);
 }
 // What kind of event a log line is: an icon plus a word, so colour is never the only signal.
@@ -1959,7 +1986,7 @@ function seatTag(sid) { const i = SEATS.indexOf(sid); return `<span class="seat-
 function logLine(x, i) {
   const [t, sid, raw, chat] = x; const si = SEATS.indexOf(sid); const tm = `<span class="tm">${new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>`;
   const own = si >= 0 && GAME.meta?.seats?.[sid] && (chat || String(raw).startsWith(seatName(sid) + ' ') || String(raw).startsWith(seatName(sid) + ':'));
-  const cls = 'logline' + (own ? ' sc' + si : '') + (i === 0 ? ' newest' : '') + (chat ? ' chat' : '') + (/^📣/.test(raw) ? ' ann' : '');
+  const cls = 'logline' + (own ? ' sc' + si : '') + (i === 0 ? ' newest' : '') + (chat ? ' chat' : '') + (/^📣/.test(raw) ? ' lann' : '');
   if (chat) return `<div class="${cls}">${tm}<span class="lk"><span aria-hidden="true">💬</span> Chat:</span> ${seatTag(sid)} <span class="say">${esc(raw)}</span></div>`;
   let msg = String(raw); const k = logKind(msg); let who = '';
   const nm = sid && GAME.meta?.seats?.[sid] ? seatName(sid) : null;
@@ -1967,6 +1994,9 @@ function logLine(x, i) {
   if (k?.[1] === '📣') msg = msg.replace(/^📣\s*/, '');
   return `<div class="${cls}">${tm}${k ? `<span class="lk lk-${k[3]}"><span aria-hidden="true">${k[1]}</span> ${k[2]}:</span> ` : ''}${who}${esc(msg)}</div>`;
 }
+function modeHTML() { return `${UI.mode ? `<div class="center modebar"><b>${UI.mode.kind === 'attack' ? 'Attack: click the unit or base to attack' : UI.mode.kind === 'attach' ? 'Attach: click a unit or base' : UI.mode.kind === 'capture' ? 'Capture: click the unit that captures it' : ['pilot', 'ldpilot'].includes(UI.mode.kind) ? 'Piloting: click a friendly vehicle without a pilot' : UI.mode.kind === 'trigmove' ? 'Move an upgrade: drag a glowing upgrade onto a green unit' : UI.mode.kind === 'trig' ? (UI.mode.captor ? 'Click the glowing unit(s) to capture' : 'Choose a target: click a glowing card or base') : ''}</b><button data-act="cancelmode">Cancel</button></div>` : ''}`; }
+function bannersHTML() { return `<div class="banners">${modeHTML()}${annHTML()}${trigHTML()}</div>`; }
+function detPopHTML() { if (!UI.sel || UI.mode || !inst(UI.sel)) return ''; return `<div class="detpop" data-act="detclose"><div class="detbox" data-act="noop" role="dialog" aria-label="Card details"><button class="sm detx" data-act="detclose" aria-label="Close">✕ Close</button>${detailHTML()}</div></div>`; }
 function logHTML() {
   const e = Object.values(GAME.log?.e || {}).sort((a, b) => b[0] - a[0]).slice(0, 150);
   return `<div class="log"><div class="lhead"><b>Log &amp; chat</b><span class="sp"></span><button class="sm" data-act="logonly" title="Show only chat messages" aria-pressed="${UI.chatOnly ? 'true' : 'false'}">${UI.chatOnly ? 'Showing chat only' : 'Show chat only'}</button></div>
@@ -1974,7 +2004,7 @@ function logHTML() {
   <form class="row" data-act="chatf"><input id="chat" placeholder="Type a message, then press Enter" style="flex:1" autocomplete="off" aria-label="Chat message"><button>Send</button></form></div>`;
 }
 // ---- View settings (saved on this device) and the page menu ----
-const VS_DEF = { ui: 1, light: false, hc: false, roomy: false, compact: false, motion: 'system', wall: true, log: true };
+const VS_DEF = { autoEnd: true, ui: 1, light: false, hc: false, roomy: false, compact: false, motion: 'system', wall: true, log: true };
 const VS = { ...VS_DEF, ...ls.get('ts-view', {}) };
 function applyView() {
   const b = document.body.classList; document.documentElement.style.setProperty('--ui', String(VS.ui));
@@ -1991,7 +2021,7 @@ function menuHTML() {
   <h4>Go to</h4><div class="mrow">${[['play', 'Play'], ['solo', 'Playtester'], ['decks', 'My Decks'], ['cards', 'Cards'], ['rules', 'Rules']].map(([k, t]) => `<button data-act="mnav" data-nav="${k}">${t}</button>`).join('')}</div>
   <h4>View</h4>
   <label class="sl">Text size <input type="range" id="vs-ui" min="0.85" max="1.5" step="0.05" value="${VS.ui}" aria-label="Text size"><span id="vs-uiv">${Math.round(VS.ui * 100)}%</span></label>
-  <div class="mrow">${tg('light', 'Soft light theme')}${tg('hc', 'High contrast')}${tg('roomy', 'Wider text spacing')}${tg('compact', 'Compact mode')}${tg('wall', 'Card art wallpaper')}
+  <div class="mrow">${tg('light', 'Soft light theme')}${tg('hc', 'High contrast')}${tg('roomy', 'Wider text spacing')}${tg('compact', 'Compact mode')}${tg('wall', 'Card art wallpaper')}<button data-act="vsautoend" class="${VS.autoEnd !== false ? 'on' : ''}">Auto end turn after an action: ${VS.autoEnd !== false ? 'on' : 'off'}</button>
   <button data-act="arttoggle" id="artbtn2">${UI.art ? 'Card art: on' : 'Card art: off'}</button>
   <button data-act="vsmotion">Motion: ${MOTION[VS.motion]}</button><button data-act="vsreset">Reset to default</button></div>
   <p class="muted">Motion “Follow system” uses your device’s reduced-motion setting; Reduced swaps glows and animations for still outlines. Browser zoom (Ctrl and + or −) also works. These settings are saved on this device.</p>
@@ -2179,6 +2209,7 @@ function confirmLeave() { return true; }
 document.addEventListener('submit', e => { e.preventDefault(); if (e.target.dataset.act === 'chatf') { const i = $('#chat'); const t = i.value.trim(); if (t && GAME) { log(t, true); i.value = ''; } } });
 function clickCard(iid) {
   const x = inst(iid); if (!x) return;
+  { const m = GAME.meta, sid = iid.split('-')[0]; if (!UI.mode && m.phase === 'setup' && x.z === 'hand' && sid === GAME.view && mine(sid) && GAME.seats[sid]?.setup === 1) { const need = Math.max(0, 2 - resCount(sid).all); UI.rsel = (UI.rsel || []).filter(i => inst(i)?.z === 'hand'); if (UI.rsel.includes(iid)) UI.rsel = UI.rsel.filter(i => i !== iid); else if (need) { UI.rsel.push(iid); if (UI.rsel.length > need) UI.rsel.shift(); } else return toast('You already have 2 resources'); return schedule(); } }
   if (UI.mode) {
     const md = UI.mode;
     if (md.kind === 'attack' && iid !== md.iid && (['ground', 'space', 'base'].includes(x.z))) { UI.mode = null; attackModal(md.iid, iid); return; }
@@ -2257,6 +2288,10 @@ async function handle(a, el, e) {
     case 'cancelmode': UI.mode = null; return schedule();
     case 'mull': return act(() => mulligan(v));
     case 'setupdone': sp(v, { setup: 2 }); log(`${seatName(v)} is ready`); return;
+    case 'rselgo': { const pick = (UI.rsel || []).filter(i => inst(i)?.z === 'hand'); if (!pick.length) return toast('Click cards in your hand to pick them first'); UI.rsel = []; return act(() => { const cards = {}; for (const i of pick) cards[i] = { z: 'resource', ex: false, k: nk() }; sp(v, { cards }); log(`${seatName(v)} resources ${pick.length} card${pick.length > 1 ? 's' : ''}`); if (resCount(v).all >= 2) { sp(v, { setup: 2 }); log(`${seatName(v)} is ready`); } }); }
+    case 'detclose': UI.sel = null; return schedule();
+    case 'noop': return;
+    case 'hplay': { hideHMenu(); UI.sel = null; const x = inst(iid); if (!x || x.z !== 'hand') return; const sid = iid.split('-')[0], d = def(x), cost = (d.c || 0) + penalty(sid, d); if (readyRes(sid).length < cost) return toast(`You need ${cost} ready resources`); return act(() => playCard(iid, cost)); }
     case 'counter': return act(() => takeCounter(v, el.dataset.k));
     case 'endturn': return act(() => endTurn(v));
     case 'pass': return act(() => passFinal(v));
@@ -2272,6 +2307,7 @@ async function handle(a, el, e) {
     case 'mnav': { mclose(); const b = document.querySelector(`#nav button[data-nav="${el.dataset.nav}"]`); if (b) b.click(); return; }
     case 'vstog': { const k = el.dataset.k; VS[k] = !VS[k]; saveVS(); openMenu(); if (VIEW === 'table' && k === 'log') schedule(); return; }
     case 'vsmotion': VS.motion = VS.motion === 'system' ? 'reduce' : VS.motion === 'reduce' ? 'full' : 'system'; saveVS(); return openMenu();
+    case 'vsautoend': VS.autoEnd = VS.autoEnd === false; saveVS(); return openMenu();
     case 'vsreset': Object.assign(VS, VS_DEF); saveVS(); return openMenu();
     case 'mhelp': return modal(helpHTML());
     case 'logtog': VS.log = !VS.log; saveVS(); return schedule();
@@ -2390,6 +2426,26 @@ window.claude?.hot?.snapshot?.(() => GAME?.local ? { solo: GAME.store.docs, view
 
 document.addEventListener('error', e => { if (e.target?.tagName === 'IMG') e.target.remove(); }, true);
 // ---------- boot ----------
+// Mark that the active player has taken their action, so their turn can end by itself once everything has resolved.
+function markActed(sid) { const m = GAME?.meta; if (m && m.phase === 'action' && sid && sid === m.active && m.acted !== sid) mp({ acted: sid }); }
+const wrapAct = (f, who) => function (...a) { let s0; try { s0 = who(a); } catch { s0 = GAME?.meta?.active; } const r = f.apply(this, a); try { markActed(s0); } catch { } return r; };
+const ownerOf = a => a[0]?.split('-')[0];
+playCard = wrapAct(playCard, ownerOf); playFromRes = wrapAct(playFromRes, ownerOf); deployLeader = wrapAct(deployLeader, ownerOf); deployLeaderPilot = wrapAct(deployLeaderPilot, ownerOf);
+startAttack = wrapAct(startAttack, a => ctrlOf({ sid: a[0]?.split('-')[0], x: inst(a[0]) })); useAction = wrapAct(useAction, a => a[2] || GAME?.meta?.active);
+let AE = { sig: '', n: 0 };
+function autoEndCheck() {
+  const m = GAME?.meta; if (!m || VS.autoEnd === false || m.status !== 'playing' || m.phase !== 'action' || !m.acted || m.acted !== m.active) { AE.n = 0; return; }
+  const s = m.active; if (!mine(s) || isBot(s) || GAME.view !== s && !GAME.local) { AE.n = 0; return; }
+  const plotOpen = m.plotw?.sid === s && zoneList(s, 'resource').some(i => resPlays(i).length);
+  const busy = pendingTrigs().length || m.patk || UI.mode || !$('#modal').hidden || m.fromres || plotOpen || GAME.seats[s]?.passed;
+  if (busy) { AE.n = 0; return; }
+  const sig = s + '|' + m.round + '|' + JSON.stringify(GAME.log?.e ? Object.keys(GAME.log.e).length : 0);
+  if (AE.sig !== sig) { AE.sig = sig; AE.n = 0; }
+  if (++AE.n >= 3) { AE.n = 0; act(() => endTurn(s)); toast('Action done, so your turn passes to the next player'); }
+}
+setInterval(() => { try { autoEndCheck(); } catch (e) { } }, 450);
+if (!document.getElementById('hmenu')) { const d = document.createElement('div'); d.id = 'hmenu'; d.hidden = true; d.setAttribute('role', 'menu'); document.body.appendChild(d); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && GAME && UI.sel && !UI.mode) { UI.sel = null; schedule(); } });
 (async function boot() {
   try { applyView(); matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", applyView); } catch { }
   try { await loadData(); } catch (e) { $('#main').innerHTML = `<p class="loading err">Couldn’t load the card database: ${esc(e.message)}</p>`; return; }
