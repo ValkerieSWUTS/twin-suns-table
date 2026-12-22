@@ -1933,7 +1933,7 @@ function centerHTML() {
   if (!isHost() && GAME.meta.phase === 'regroup' && live().every(x => GAME.seats[x].regroup)) ctl += '<button data-act="nextround">Start next round</button>';
   const seatsel = GAME.local || seats.filter(x => seen(x)).length > 1 ? `<label>Acting as<select id="viewas">${seats.map(x => `<option value="${x}" ${x === v ? 'selected' : ''}>${esc(seatName(x))}</option>`).join('')}</select></label>` : '';
   return `<div class="center"><div><div class="phase">Round ${esc(m.round || 0)} · ${esc(m.phase)}</div><div class="muted">${m.elimPending ? '<span class="err">A player was eliminated: the game ends at the end of this phase.</span>' : ''}</div></div>${m.elimPending && v && mine(v) && !GAME.seats[v]?.elim ? '<button data-act="elimheal" title="The player who made the elimination heals 5">I eliminated them: heal 5</button>' : ''}${seatsel}${ctl}
-  <span style="flex:1"></span>${GAME.net && NET.code ? `<button data-act="copylink" title="Table code ${esc(NET.code)}">Invite link</button>` : ''}${isHost() && m.ai && SEATS.some(x => m.seats?.[x]?.bot) ? `<span class="pill">AI: ${esc(AI_LEVELS[m.ai] || m.ai)}${m.phase === 'action' && isBot(m.active) && !AI.paused ? ' · thinking…' : ''}</span><button data-act="aipause">${AI.paused ? 'Resume AI' : 'Pause AI'}</button><button data-act="aispeed" title="Change how fast the AI moves">Speed: ${({ 400: 'fast', 900: 'normal', 1500: 'slow' })[ls.get('ts-aispeed', 900)] || 'normal'}</button>` : ''}${GAME.local ? '<button data-act="undo">Undo</button>' : ''}<button data-act="tokens">Tokens</button><button data-act="leave">Leave</button></div>`;
+  <span style="flex:1"></span>${GAME.net && NET.code ? `<button data-act="copylink" title="Table code ${esc(NET.code)}">Invite link</button>` : ''}${isHost() && m.ai && SEATS.some(x => m.seats?.[x]?.bot) ? `<span class="pill">AI: ${esc(AI_LEVELS[m.ai] || m.ai)}${m.phase === 'action' && isBot(m.active) && !AI.paused ? ' · thinking…' : ''}</span><button data-act="aipause">${AI.paused ? 'Resume AI' : 'Pause AI'}</button><button data-act="aispeed" title="Change how fast the AI moves">Speed: ${({ 400: 'fast', 900: 'normal', 1500: 'slow' })[ls.get('ts-aispeed', 900)] || 'normal'}</button>` : ''}${GAME.local ? '<button data-act="undo">Undo</button>' : ''}<button data-act="logtog" class="${VS.log ? 'on' : ''}" aria-pressed="${VS.log ? 'true' : 'false'}" title="Show or hide the log and chat">Log &amp; chat</button><button data-act="tokens">Tokens</button><button data-act="menu">Menu ☰</button><button data-act="leave">Leave</button></div>`;
 }
 function renderTable() {
   const m = $('#main'); if (!GAME || !GAME.meta) { m.innerHTML = '<p class="loading">Opening the table…</p>'; return; }
@@ -1947,10 +1947,65 @@ function renderTable() {
   <aside class="side">${voiceHTML()}<div class="detail" id="det">${detailHTML()}</div>${logHTML()}</aside></div>`;
   const ch = $('#chat'); if (ch) ch.value = chatVal; window.scrollTo(0, scroll);
 }
+// What kind of event a log line is: an icon plus a word, so colour is never the only signal.
+const LOGKINDS = [[/^📣/, '📣', 'Note', 'amber'], [/defeat|destroy|eliminat|knocked out/i, '☠', 'Defeat', 'red'], [/\bheal|restore/i, '✚', 'Heal', 'green'], [/captur|rescue/i, '⛓', 'Capture', 'amber'],
+  [/attack|overwhelm|combat/i, '⚔', 'Attack', 'red'], [/damage|blast/i, '💥', 'Damage', 'red'], [/upgrade|attach|pilot/i, '⬆', 'Upgrade', 'purple'],
+  [/shield|experience|token|advantage|weakness|the force/i, '◈', 'Token', 'purple'], [/⚡|↳|trigger|ability|when played|on attack|when defeated/i, '⚡', 'Ability', 'purple'],
+  [/\bplays?\b|played|deploy|smuggle|\bplot\b/i, '▣', 'Played', 'blue'], [/resource/i, '⬇', 'Resource', 'blue'],
+  [/draw|discard|hand|deck|mulligan|bottom|return|shuffle/i, '⇄', 'Moved', 'blue'], [/round|turn|regroup|initiative|pass|plan|counter|readies|action\.|is up|game (starts|over)|🏁/i, '▶', 'Turn', 'blue'],
+  [/join|leaves|connect|seat|switches to/i, '👤', 'Table', 'blue']];
+const logKind = m => LOGKINDS.find(k => k[0].test(m)) || null;
+function seatTag(sid) { const i = SEATS.indexOf(sid); return `<span class="seat-tag${i >= 0 ? ' sc' + i : ''}">${esc(sid ? seatName(sid) : 'Table')}</span>`; }
+function logLine(x, i) {
+  const [t, sid, raw, chat] = x; const si = SEATS.indexOf(sid); const tm = `<span class="tm">${new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>`;
+  const own = si >= 0 && GAME.meta?.seats?.[sid] && (chat || String(raw).startsWith(seatName(sid) + ' ') || String(raw).startsWith(seatName(sid) + ':'));
+  const cls = 'logline' + (own ? ' sc' + si : '') + (i === 0 ? ' newest' : '') + (chat ? ' chat' : '') + (/^📣/.test(raw) ? ' ann' : '');
+  if (chat) return `<div class="${cls}">${tm}<span class="lk"><span aria-hidden="true">💬</span> Chat:</span> ${seatTag(sid)} <span class="say">${esc(raw)}</span></div>`;
+  let msg = String(raw); const k = logKind(msg); let who = '';
+  const nm = sid && GAME.meta?.seats?.[sid] ? seatName(sid) : null;
+  if (nm && msg.startsWith(nm + ' ')) { who = seatTag(sid) + ' '; msg = msg.slice(nm.length + 1); } else if (nm && msg.startsWith(nm + ': ')) { who = seatTag(sid) + ' '; msg = msg.slice(nm.length + 2); }
+  if (k?.[1] === '📣') msg = msg.replace(/^📣\s*/, '');
+  return `<div class="${cls}">${tm}${k ? `<span class="lk lk-${k[3]}"><span aria-hidden="true">${k[1]}</span> ${k[2]}:</span> ` : ''}${who}${esc(msg)}</div>`;
+}
 function logHTML() {
   const e = Object.values(GAME.log?.e || {}).sort((a, b) => b[0] - a[0]).slice(0, 150);
-  return `<div class="log"><b>Table log &amp; chat</b><div class="lines">${e.map(x => `<div class="${x[3] ? 'c' : ''}"><span class="muted">${new Date(x[0]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> ${x[3] ? '<b>' + esc(seatName(x[1])) + ':</b> ' : ''}${esc(x[2])}</div>`).join('')}</div>
-  <form class="row" data-act="chatf"><input id="chat" placeholder="Say something" style="flex:1" autocomplete="off"><button>Send</button></form></div>`;
+  return `<div class="log"><div class="lhead"><b>Log &amp; chat</b><span class="sp"></span><button class="sm" data-act="logonly" title="Show only chat messages" aria-pressed="${UI.chatOnly ? 'true' : 'false'}">${UI.chatOnly ? 'Showing chat only' : 'Show chat only'}</button></div>
+  <div class="lines" aria-live="polite">${e.filter(x => !UI.chatOnly || x[3]).map(logLine).join('') || '<span class="muted">Nothing yet.</span>'}</div>
+  <form class="row" data-act="chatf"><input id="chat" placeholder="Type a message, then press Enter" style="flex:1" autocomplete="off" aria-label="Chat message"><button>Send</button></form></div>`;
+}
+// ---- View settings (saved on this device) and the page menu ----
+const VS_DEF = { ui: 1, light: false, hc: false, roomy: false, compact: false, motion: 'system', wall: true, log: true };
+const VS = { ...VS_DEF, ...ls.get('ts-view', {}) };
+function applyView() {
+  const b = document.body.classList; document.documentElement.style.setProperty('--ui', String(VS.ui));
+  b.toggle('light', !!VS.light); b.toggle('hc', !!VS.hc); b.toggle('roomy', !!VS.roomy); b.toggle('compact', !!VS.compact); b.toggle('nowall', !VS.wall); b.toggle('nolog', !VS.log);
+  b.toggle('calm', VS.motion === 'reduce' || (VS.motion === 'system' && matchMedia('(prefers-reduced-motion: reduce)').matches));
+}
+function saveVS() { ls.set('ts-view', VS); applyView(); }
+const MOTION = { system: 'Follow system', reduce: 'Reduced', full: 'Full' };
+function menuHTML() {
+  const tg = (k, t) => `<button data-act="vstog" data-k="${k}" class="${VS[k] ? 'on' : ''}" aria-pressed="${VS[k] ? 'true' : 'false'}">${t}: ${VS[k] ? 'on' : 'off'}</button>`;
+  const inGame = VIEW === 'table' && GAME;
+  return `<div class="menu"><h3>Menu</h3>
+  ${inGame ? `<h4>This table</h4><div class="mrow">${GAME.net && NET.code ? '<button data-act="copylink">Copy invite link</button>' : ''}<button data-act="vstog" data-k="log" class="${VS.log ? 'on' : ''}">Log &amp; chat: ${VS.log ? 'shown' : 'hidden'}</button><button data-act="tokens">Tokens</button>${GAME.local ? '<button data-act="undo">Undo</button>' : ''}<button data-act="leave">Leave table</button></div>` : ''}
+  <h4>Go to</h4><div class="mrow">${[['play', 'Play'], ['solo', 'Playtester'], ['decks', 'My Decks'], ['cards', 'Cards'], ['rules', 'Rules']].map(([k, t]) => `<button data-act="mnav" data-nav="${k}">${t}</button>`).join('')}</div>
+  <h4>View</h4>
+  <label class="sl">Text size <input type="range" id="vs-ui" min="0.85" max="1.5" step="0.05" value="${VS.ui}" aria-label="Text size"><span id="vs-uiv">${Math.round(VS.ui * 100)}%</span></label>
+  <div class="mrow">${tg('light', 'Soft light theme')}${tg('hc', 'High contrast')}${tg('roomy', 'Wider text spacing')}${tg('compact', 'Compact mode')}${tg('wall', 'Card art wallpaper')}
+  <button data-act="arttoggle" id="artbtn2">${UI.art ? 'Card art: on' : 'Card art: off'}</button>
+  <button data-act="vsmotion">Motion: ${MOTION[VS.motion]}</button><button data-act="vsreset">Reset to default</button></div>
+  <p class="muted">Motion “Follow system” uses your device’s reduced-motion setting; Reduced swaps glows and animations for still outlines. Browser zoom (Ctrl and + or −) also works. These settings are saved on this device.</p>
+  <h4>Help</h4><div class="mrow"><button data-act="mhelp">How it works</button></div></div>`;
+}
+function openMenu() { modal(menuHTML()); }
+function helpHTML() {
+  return `<h3>How it works</h3><ul class="rules">
+  <li><b>Play</b>: open a table and send the invite link. Up to 4 players sit. The host can fill empty seats with AI bots and pick their decks.</li>
+  <li><b>Playtester</b>: play alone against 1 to 3 AI bots, or act for every seat yourself.</li>
+  <li><b>My Decks</b>: import a deck from a SWUDB link or JSON. Decks are saved on this device.</li>
+  <li>On your turn, take one action: play a card, attack, use an ability, or take a counter (Initiative, Blast, Plan). Click a card to read it and see what it can do.</li>
+  <li>⚡ prompts ask you to pick targets for card abilities. Glows show valid targets: green = valid, amber = ability target, red = defender, blue = source. With reduced motion they are still outlines.</li>
+  <li>The <b>Log &amp; chat</b> shows each event with an icon and a word (⚔ Attack, 💥 Damage, ✚ Heal, ☠ Defeat, ▣ Played…), and each player has a shape and colour (◆ ▲ ● ■). Chat messages have a blue background.</li></ul>`;
 }
 function detailHTML() {
   const iid = UI.sel; const x = iid && inst(iid);
@@ -2112,7 +2167,7 @@ window.addEventListener('scroll', () => drawArrow(), { passive: true }); window.
 // ---------- events ----------
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act],[data-i],[data-nav]'); if (!el) return;
-  if (el.dataset.nav) { if (GAME && VIEW === 'table' && !confirmLeave()) return; closeGame(); VIEW = el.dataset.nav; try { history.replaceState(null, '', '#' + VIEW); } catch { } if (VIEW === 'play') watchLobbies(); render(); return; }
+  if (el.dataset.nav) { if (GAME && VIEW === 'table' && !confirmLeave()) return; if (el.closest('#modal')) mclose(); closeGame(); VIEW = el.dataset.nav; try { history.replaceState(null, '', '#' + VIEW); } catch { } if (VIEW === 'play') watchLobbies(); render(); return; }
   const a = el.dataset.act;
   if (el.tagName === 'A') e.preventDefault();
   // table card clicks
@@ -2213,6 +2268,14 @@ async function handle(a, el, e) {
     case 'deck': return deckModal(el.dataset.s);
     case 'disc': { const sid = el.dataset.s; return listModal(`${seatName(sid)}’s discard pile`, sid, zoneList(sid, 'discard').reverse(), seen(sid) ? PILE_ACTS.filter(p => p[0] !== 'discard') : []); }
     case 'mclose': return mclose();
+    case 'menu': return openMenu();
+    case 'mnav': { mclose(); const b = document.querySelector(`#nav button[data-nav="${el.dataset.nav}"]`); if (b) b.click(); return; }
+    case 'vstog': { const k = el.dataset.k; VS[k] = !VS[k]; saveVS(); openMenu(); if (VIEW === 'table' && k === 'log') schedule(); return; }
+    case 'vsmotion': VS.motion = VS.motion === 'system' ? 'reduce' : VS.motion === 'reduce' ? 'full' : 'system'; saveVS(); return openMenu();
+    case 'vsreset': Object.assign(VS, VS_DEF); saveVS(); return openMenu();
+    case 'mhelp': return modal(helpHTML());
+    case 'logtog': VS.log = !VS.log; saveVS(); return schedule();
+    case 'logonly': UI.chatOnly = !UI.chatOnly; return schedule();
     // card detail actions
     case 'ldpilot': { const sid = iid.split('-')[0], lp = leaderPilot(BY[inst(iid).c]); if (!pilotTargets(sid).length) return toast('No friendly vehicle without a pilot');
       let paid = 0; if (lp.kind === 'epic') { if (resCount(sid).all < lp.need) toast(`You control ${resCount(sid).all} resources and need ${lp.need}. Deploying anyway.`); } else { paid = payRes(sid, lp.cost); }
@@ -2279,10 +2342,11 @@ async function handle(a, el, e) {
     case 'showc': { const c = BY[el.dataset.c]; if (!c) return; const t = $('#cdet'); if (t) t.innerHTML = cardDetailHTML(c); else modal(cardDetailHTML(c)); return; }
     case 'csearch': UI.q = $('#cq').value; UI.ft = $('#cft').value; UI.fa = $('#cfa').value; UI.page = 0; return render();
     case 'cnext': UI.page++; return render();
-    case 'arttoggle': UI.art = !UI.art; ls.set('ts-art', UI.art); el.textContent = UI.art ? 'Card art: on' : 'Card art: off'; if (VIEW === 'table') schedule(); else render(); return;
+    case 'arttoggle': UI.art = !UI.art; ls.set('ts-art', UI.art); el.textContent = UI.art ? 'Card art: on' : 'Card art: off'; { const ab = $('#artbtn'); if (ab && ab !== el) ab.textContent = el.textContent; } if (VIEW === 'table') schedule(); else render(); return;
     case 'cprev': UI.page--; return render();
   }
 }
+document.addEventListener('input', e => { if (e.target.id === 'vs-ui') { VS.ui = +e.target.value; saveVS(); const v = $('#vs-uiv'); if (v) v.textContent = Math.round(VS.ui * 100) + '%'; } });
 document.addEventListener('change', e => { if (e.target.id === 'bai' && GAME && isHost()) { ls.set('ts-ai', e.target.value); mp({ ai: e.target.value }); return; } if (e.target.id === 'sn') { const n = +e.target.value; ls.set('ts-sn', n); document.querySelectorAll('.sdd').forEach(l => l.hidden = +l.dataset.n >= n); return; } if (e.target.id === 'viewas' && GAME) { GAME.view = e.target.value; UI.sel = null; schedule(); } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'cq') { e.preventDefault(); $('[data-act="csearch"]')?.click(); }
@@ -2327,6 +2391,7 @@ window.claude?.hot?.snapshot?.(() => GAME?.local ? { solo: GAME.store.docs, view
 document.addEventListener('error', e => { if (e.target?.tagName === 'IMG') e.target.remove(); }, true);
 // ---------- boot ----------
 (async function boot() {
+  try { applyView(); matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", applyView); } catch { }
   try { await loadData(); } catch (e) { $('#main').innerHTML = `<p class="loading err">Couldn’t load the card database: ${esc(e.message)}</p>`; return; }
   const ab = $('#artbtn'); if (ab) ab.textContent = UI.art ? 'Card art: on' : 'Card art: off';
   const h = location.hash.slice(1); if (h.startsWith('join-')) UI.joinCode = h.slice(5).toUpperCase().replace(/[^A-Z0-9]/g, ''); VIEW = ['play', 'solo', 'decks', 'cards', 'rules'].includes(h) ? h : 'play'; render();
