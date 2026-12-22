@@ -320,3 +320,12 @@ body.hc .zone[data-drop=ground],body.hc .zone[data-drop=space]{background-image:
 .hand{border-radius:18px;background:linear-gradient(180deg,#1c2540,#0d111d);border-top:2px solid var(--blue)}
 body.light .hand{background:var(--deep)}body.hc .hand{background:var(--deep)}
 .zone.drop{border:2px dashed var(--blue)!important}
+/* card picker: deck search, disclose, discard */
+.cpick .detbox{max-width:min(980px,94vw)}
+.cpts{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0;max-height:62vh;overflow:auto;padding:4px}
+.cpt{position:relative;border-radius:10px;outline:3px solid transparent;transition:outline-color .15s,opacity .15s}
+.cpt.can{outline-color:var(--ok,#3fb27f)}
+.cpt.no{opacity:.45;filter:grayscale(.6)}
+.cpt.on{outline-color:var(--accent,#5aa9ff);box-shadow:0 0 0 6px rgba(90,169,255,.25)}
+.cpt.on::after{content:"✓";position:absolute;top:6px;right:8px;background:var(--accent,#5aa9ff);color:#fff;border-radius:50%;width:24px;height:24px;display:grid;place-items:center;font-weight:700}
+.cpwait{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--panel,#1e2633);border:1px solid var(--line,#34404f);padding:8px 14px;border-radius:999px;z-index:60}
