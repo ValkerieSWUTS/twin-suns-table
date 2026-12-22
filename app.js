@@ -696,6 +696,7 @@ async function openGame(gid, local, net) {
 function closeGame(keepNet) { if (!keepNet && NET.peer) NET.close(); if (!GAME) return; for (const u of GAME.unsubs) try { u(); } catch { } for (const k in GAME.unsubs) if (k.startsWith('s')) try { GAME.unsubs[k](); } catch { } GAME = null; }
 let schedT = 0; function schedule() { if (schedT) return; schedT = requestAnimationFrame(() => { schedT = 0; if (VIEW === 'table') renderTable(); decorate(); }); }
 function isHost() { return GAME.local || GAME.meta?.host === ME.id; }
+function seen(sid) { if (!sid) return false; if (GAME.local) return true; const m = GAME.meta.seats[sid]; return !!m && m.uid === ME.id; }
 function mine(sid) { if (!sid) return false; if (GAME.local) return true; const m = GAME.meta.seats[sid]; return m && (m.uid === ME.id || (m.bot && isHost())); }
 function tick() {
   const m = GAME.meta; if (!m) return; const seated = SEATS.filter(s => m.seats?.[s]);
@@ -704,7 +705,7 @@ function tick() {
     for (const s of seated) if (mine(s) && GAME.seats[s].setup === 0 && !GAME.dealt?.[s]) { (GAME.dealt ||= {})[s] = 1; dealOpening(s); }
     if (isHost() && m.phase === 'setup' && seated.every(s => GAME.seats[s].setup === 2)) startRound();
     if (isHost() && m.phase === 'regroup' && live().every(s => GAME.seats[s].regroup)) startRound();
-    if (GAME.local) for (const s of seated) { const st = GAME.seats[s]; if (m.seats[s].bot && m.phase === 'setup' && st.setup === 1) (m.ai ? aiSetup : autoBotSetup)(s); }
+    if (isHost()) for (const s of seated) { const st = GAME.seats[s]; if (m.seats[s].bot && m.phase === 'setup' && st.setup === 1) (m.ai ? aiSetup : autoBotSetup)(s); }
   }
   schedule(); if (typeof aiTick === 'function') aiTick();
 }
@@ -1713,7 +1714,7 @@ function aiRegroup(s) {
 }
 function withSeat(sid, f) { const v = GAME.view; GAME.view = sid; AI.busy = true; try { f(); } catch (e) { console.error(e); } finally { GAME.view = v; AI.busy = false; } }
 function aiTick() {
-  if (!GAME || !GAME.local || !aiLevel() || AI.paused || AI.timer || AI.busy || AI.wait) return;
+  if (!GAME || !isHost() || !aiLevel() || AI.paused || AI.timer || AI.busy || AI.wait) return;
   const m = GAME.meta; if (!m || m.status !== 'playing') return; if (m.patk || pendingTrigs().length) return;
   let job = null;
   if (m.phase === 'action' && isBot(m.active) && !GAME.seats[m.active]?.passed && !GAME.seats[m.active]?.elim) { const s = m.active; job = () => aiAct(s); }
@@ -1741,6 +1742,23 @@ function render() {
   setWall();
   if (VIEW !== 'table') for (const [id, v] of Object.entries(keep)) { const f = document.getElementById(id); if (f && f.tagName !== 'SELECT' || f && [...f.options].some(o => o.value === v)) { if (f.type === 'checkbox') f.checked = v; else if (id !== 'impmsg') f.value = v; } }
   if (foc) document.getElementById(foc)?.focus();
+}
+// lobby panel: AI bots for the empty seats of a live table (up to 4 players)
+function lobbyBots(m) {
+  const bots = SEATS.filter(s => m.seats[s]?.bot), empty = SEATS.filter(s => !m.seats[s]);
+  if (!isHost()) return bots.length ? `<div class="muted">AI players: ${bots.map(s => esc(seatName(s)) + (m.seats[s].deck ? ' (' + esc(m.seats[s].deck) + ')' : '')).join(', ')} · ${esc(AI_LEVELS[m.ai] || 'Normal')}</div>` : '';
+  const sd = ls.get('ts-sdd', []);
+  return `<div class="botpanel"><b>🤖 AI players</b> <span class="muted">Empty seats can be played by an AI bot that runs in your browser.</span>
+    <label>Difficulty <select id="bai">${Object.entries(AI_LEVELS).map(([k, v]) => `<option value="${k}" ${k === (m.ai || ls.get('ts-ai', 'normal')) ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    ${bots.map(s => `<div class="botrow"><span class="pill">${esc(seatName(s))}</span> ${esc(m.seats[s].deck || '')} <button class="sm" data-act="rmbot" data-s="${s}">Remove</button></div>`).join('')}
+    ${empty.map((s, i) => `<div class="botrow"><span class="muted">Seat ${SEATS.indexOf(s) + 1} (empty)</span><select id="bd-${s}">${deckOptions(sd[i] || SAMPLES[(i + 1) % Math.max(1, SAMPLES.length)]?.id)}</select><button class="sm" data-act="addbot" data-s="${s}">Add AI bot</button></div>`).join('')}
+    ${empty.length > 1 ? `<button class="sm" data-act="fillbots">Fill all ${empty.length} empty seats with AI bots</button>` : ''}</div>`;
+}
+async function addBot(s, deckId) {
+  const m = GAME.meta, d = Decks.get(deckId); if (!d || m.seats[s] || m.status !== 'lobby') return;
+  const n = SEATS.filter(x => m.seats[x]?.bot).length + 1, ai = $('#bai')?.value || m.ai || ls.get('ts-ai', 'normal');
+  await GAME.store.put(P.seat(GAME.id, s), seatDocFromDeck(s, d));
+  mp({ seats: { [s]: { bot: true, label: `AI ${n}`, deck: d.name } }, max: Math.max(m.max || 1, SEATS.indexOf(s) + 1), ai }); log(`AI ${n} takes seat ${SEATS.indexOf(s) + 1} with ${d.name}`);
 }
 function deckOptions(sel) { return Decks.all().map(d => `<option value="${esc(d.id)}" ${d.id === sel ? 'selected' : ''}>${esc(d.name)}${d.sample ? ' (sample)' : ''}</option>`).join(''); }
 function hero(title, text) { return `<section class="hero"><div><h1>${esc(title)}</h1><p>${esc(text)}</p></div><div class="art" aria-hidden="true"><i class="s1"></i><i class="s2"></i><div class="dune"></div><div class="dune2"></div></div></section>`; }
@@ -1875,7 +1893,7 @@ function boardHTML(sid, big) {
   return `<section class="board ${act ? 'act' : ''} ${s.elim ? 'elim' : ''}" data-seat="${sid}" style="border-top:4px solid ${SEATCOL[sid]}">${ART() ? artLayer(s.leaders?.[0] && leaderArt(s.leaders[0]), 'lead') : ''}
   <div class="bhead"><span class="who">${esc(seatName(sid))}</span>${m.init === sid ? '<span class="pill" title="Has the initiative">☀ initiative</span>' : ''}${took.map(k => `<span class="pill">took ${esc(k)}</span>`).join('')}${st}<span class="muted">${esc(s.deckName || '')}</span>${s.force ? '<span class="pill">The Force</span>' : ''}${s.credits ? `<span class="pill">${esc(s.credits)} credits</span>` : ''}</div>
   ${s.elim ? '' : `<div class="bstrip">${zoneList(sid, 'base').map(i => cardTile(i)).join('')}${zoneList(sid, 'leader').map(i => cardTile(i)).join('')}
-  <div class="res" data-act="res" data-s="${sid}" data-drop="resource" data-seat="${sid}" title="Resources"><span class="muted">Resources</span><b>${r.ready}/${r.all}</b><span class="muted">ready</span>${mine(sid) && zoneList(sid, 'resource').some(i => resPlays(i).length) ? '<span class="resplayable">▶ playable</span>' : ''}</div>
+  <div class="res" data-act="res" data-s="${sid}" data-drop="resource" data-seat="${sid}" title="Resources"><span class="muted">Resources</span><b>${r.ready}/${r.all}</b><span class="muted">ready</span>${seen(sid) && zoneList(sid, 'resource').some(i => resPlays(i).length) ? '<span class="resplayable">▶ playable</span>' : ''}</div>
   <div class="pile" data-act="deck" data-s="${sid}" data-drop="deck" data-seat="${sid}"><span><b>${dk}</b>deck</span></div>
   <div class="pile disc" data-act="disc" data-s="${sid}" data-drop="discard" data-seat="${sid}"><span><b>${dc.length}</b>discard${dc.length ? `<br><span class="muted" style="font-size:10px">${esc(def(inst(dc[dc.length - 1])).n)}</span>` : ''}</span></div>
   ${viewer ? '' : `<div class="pile disc" data-drop="hand" data-seat="${sid}"><span><b>${hand}</b>in hand</span></div>`}</div>
@@ -1891,6 +1909,7 @@ function centerHTML() {
   if (m.status === 'lobby') {
     return `<div class="center"><div><div class="phase">Waiting for players</div><div class="muted">${seats.length}/${esc(m.max)} seated: ${seats.map(s => esc(seatName(s))).join(', ')}</div></div>
     ${v ? `<label>My deck<select id="chdeck">${deckOptions()}</select></label><button data-act="chdeck">Switch deck</button>` : ''}
+    ${lobbyBots(m)}
     ${isHost() ? `<button class="pri" data-act="start" ${seats.length < 2 ? 'title="You can start alone to test, but invite friends first"' : ''}>Start game</button>` : '<span class="muted">The host starts the game.</span>'}
     <button data-act="copylink">Copy table link</button><button data-act="leave">Leave</button></div>`;
   }
@@ -1912,9 +1931,9 @@ function centerHTML() {
     ctl = s.regroup ? '<span class="muted">Waiting for others to regroup…</span>' : `<div><b>Regroup:</b> ${s.rgDraw === m.round ? '✓ drew 2' : '<button data-act="rgdraw">Draw 2</button>'} You may resource 1 card from hand. </div><button class="pri" data-act="rgready">Ready all &amp; finish</button>`;
   }
   if (!isHost() && GAME.meta.phase === 'regroup' && live().every(x => GAME.seats[x].regroup)) ctl += '<button data-act="nextround">Start next round</button>';
-  const seatsel = GAME.local || seats.filter(x => mine(x)).length > 1 ? `<label>Acting as<select id="viewas">${seats.map(x => `<option value="${x}" ${x === v ? 'selected' : ''}>${esc(seatName(x))}</option>`).join('')}</select></label>` : '';
+  const seatsel = GAME.local || seats.filter(x => seen(x)).length > 1 ? `<label>Acting as<select id="viewas">${seats.map(x => `<option value="${x}" ${x === v ? 'selected' : ''}>${esc(seatName(x))}</option>`).join('')}</select></label>` : '';
   return `<div class="center"><div><div class="phase">Round ${esc(m.round || 0)} · ${esc(m.phase)}</div><div class="muted">${m.elimPending ? '<span class="err">A player was eliminated: the game ends at the end of this phase.</span>' : ''}</div></div>${m.elimPending && v && mine(v) && !GAME.seats[v]?.elim ? '<button data-act="elimheal" title="The player who made the elimination heals 5">I eliminated them: heal 5</button>' : ''}${seatsel}${ctl}
-  <span style="flex:1"></span>${GAME.net && NET.code ? `<button data-act="copylink" title="Table code ${esc(NET.code)}">Invite link</button>` : ''}${GAME.local && m.ai ? `<span class="pill">AI: ${esc(AI_LEVELS[m.ai] || m.ai)}${m.phase === 'action' && isBot(m.active) && !AI.paused ? ' · thinking…' : ''}</span><button data-act="aipause">${AI.paused ? 'Resume AI' : 'Pause AI'}</button><button data-act="aispeed" title="Change how fast the AI moves">Speed: ${({ 400: 'fast', 900: 'normal', 1500: 'slow' })[ls.get('ts-aispeed', 900)] || 'normal'}</button>` : ''}${GAME.local ? '<button data-act="undo">Undo</button>' : ''}<button data-act="tokens">Tokens</button><button data-act="leave">Leave</button></div>`;
+  <span style="flex:1"></span>${GAME.net && NET.code ? `<button data-act="copylink" title="Table code ${esc(NET.code)}">Invite link</button>` : ''}${isHost() && m.ai && SEATS.some(x => m.seats?.[x]?.bot) ? `<span class="pill">AI: ${esc(AI_LEVELS[m.ai] || m.ai)}${m.phase === 'action' && isBot(m.active) && !AI.paused ? ' · thinking…' : ''}</span><button data-act="aipause">${AI.paused ? 'Resume AI' : 'Pause AI'}</button><button data-act="aispeed" title="Change how fast the AI moves">Speed: ${({ 400: 'fast', 900: 'normal', 1500: 'slow' })[ls.get('ts-aispeed', 900)] || 'normal'}</button>` : ''}${GAME.local ? '<button data-act="undo">Undo</button>' : ''}<button data-act="tokens">Tokens</button><button data-act="leave">Leave</button></div>`;
 }
 function renderTable() {
   const m = $('#main'); if (!GAME || !GAME.meta) { m.innerHTML = '<p class="loading">Opening the table…</p>'; return; }
@@ -1937,8 +1956,8 @@ function detailHTML() {
   const iid = UI.sel; const x = iid && inst(iid);
   if (!x) return `<p class="muted">Click a card to read it and act on it. ${GAME.local ? 'You can act for every seat in the Playtester.' : ''}</p>`;
   const d = def(x), sid = iid.split('-')[0], isMine = mine(sid) || mine(x.ctrl) || GAME.local, s = ['ground', 'space', 'base', 'leader'].includes(x.z) ? stats(iid) : null;
-  const hiddenHand = x.z === 'hand' && !mine(sid) && !GAME.local; if (hiddenHand) return '<p class="muted">That card is in someone’s hand.</p>';
-  const resHidden = (x.z === 'resource' || x.z === 'deck') && !mine(sid) && !GAME.local; if (resHidden) return '<p class="muted">Face-down card.</p>';
+  const hiddenHand = x.z === 'hand' && !seen(sid) && !GAME.local; if (hiddenHand) return '<p class="muted">That card is in someone’s hand.</p>';
+  const resHidden = (x.z === 'resource' || x.z === 'deck') && !seen(sid) && !GAME.local; if (resHidden) return '<p class="muted">Face-down card.</p>';
   let h = cardDetailHTML(d.front ? d : (x.tok ? { ...d, t: 'Token Unit' } : d), x);
   h += `<div class="muted">Owner: ${esc(seatName(sid))}${x.ctrl ? ' · controlled by ' + esc(seatName(x.ctrl)) : ''} · in ${esc(x.z === 'up' ? 'play (upgrade)' : x.z)}</div>`;
   const B = (a, t, extra = '') => `<button class="sm" data-act="${a}" ${extra}>${t}</button>`;
@@ -1977,7 +1996,7 @@ function listModal(title, sid, ids, acts, note = '') {
   modal(`<h3>${esc(title)}</h3>${note ? `<p class="muted">${esc(note)}</p>` : ''}<div class="mlist">${ids.map(i => { const d = def(inst(i)); return `<div class="it"><span><span class="ic">${esc(d.c ?? '')}</span> <b>${esc(d.n)}</b>${d.s ? ', ' + esc(d.s) : ''} <span class="muted">${esc(d.t)}</span></span><span class="row">${title === 'Resources' ? resPlays(i).map(o => `<button class="sm pri" data-act="m-resplay" data-m="${o.mode}" data-i="${esc(i)}">▶ Play with ${esc(o.label)} (${o.cost})</button>`).join('') : ''}${acts.map(([a, t]) => `<button class="sm" data-act="m-${a}" data-i="${esc(i)}">${t}</button>`).join('')}<button class="sm" data-act="m-show" data-i="${esc(i)}">Read</button></span></div>`; }).join('') || '<p class="muted">Nothing here.</p>'}</div>`);
 }
 function deckModal(sid) {
-  const mineS = mine(sid);
+  const mineS = seen(sid);
   if (!mineS) return modal(`<h3>${esc(seatName(sid))}’s deck</h3><p>${(GAME.seats[sid].deck || []).length} cards.</p><div class="row"><button data-act="m-mill" data-s="${sid}">Discard top card</button></div>`);
   modal(`<h3>Deck (${(GAME.seats[sid].deck || []).length})</h3><div class="row"><button class="pri" data-act="m-draw" data-s="${sid}">Draw 1</button><button data-act="m-drawn" data-s="${sid}">Draw…</button><input id="nn" type="number" min="1" max="20" value="2" style="width:70px"><button data-act="m-look" data-s="${sid}">Look at top N</button><button data-act="m-search" data-s="${sid}">Search deck</button><button data-act="m-shuffle" data-s="${sid}">Shuffle</button><button data-act="m-mill" data-s="${sid}">Discard top card</button><button data-act="m-restop" data-s="${sid}">Resource top card</button></div>`);
 }
@@ -2175,6 +2194,9 @@ async function handle(a, el, e) {
     case 'leave': return leaveTable();
     case 'copylink': if (WEB && NET.code) { const l = joinLink(NET.code); try { await navigator.clipboard.writeText(l); toast('Link copied. Send it to your friends.'); } catch { toast('Copy this link: ' + l, 10000); } return; } try { await navigator.clipboard.writeText(location.href.split('#')[0] + '#table-' + GAME.id); toast('Link copied. Friends open it to join.'); } catch { toast('Copy this page’s link and add #table-' + GAME.id); } return;
     case 'chdeck': return changeDeck($('#chdeck').value);
+    case 'addbot': { const s = el.dataset.s; return addBot(s, $('#bd-' + s).value); }
+    case 'fillbots': { (async () => { for (const s of SEATS.filter(x => !GAME.meta.seats[x])) await addBot(s, $('#bd-' + s)?.value || SAMPLES[0]?.id); })(); return; }
+    case 'rmbot': { const s = el.dataset.s; const nm = seatName(s); mp({ seats: { [s]: null } }); log(`${nm} leaves the table`); return; }
     case 'undo': if (!GAME.store.undo()) toast('Nothing to undo'); return;
     case 'resplay': { const m = el.dataset.m; UI.sel = null; return act(() => playFromRes(iid, m)); }
     case 'cancelmode': UI.mode = null; return schedule();
@@ -2187,9 +2209,9 @@ async function handle(a, el, e) {
     case 'rgready': return act(() => regroupReady(v));
     case 'nextround': return act(() => startRound());
     case 'tokens': return tokenModal();
-    case 'res': { const sid = el.dataset.s; if (!mine(sid)) return toast(`${seatName(sid)} has ${resCount(sid).all} resources, ${resCount(sid).ready} ready`); return listModal('Resources', sid, zoneList(sid, 'resource'), [['exh', 'Exhaust/ready'], ['hand', 'To hand'], ['discard', 'Discard']], `${resCount(sid).ready} of ${resCount(sid).all} ready`); }
+    case 'res': { const sid = el.dataset.s; if (!seen(sid)) return toast(`${seatName(sid)} has ${resCount(sid).all} resources, ${resCount(sid).ready} ready`); return listModal('Resources', sid, zoneList(sid, 'resource'), [['exh', 'Exhaust/ready'], ['hand', 'To hand'], ['discard', 'Discard']], `${resCount(sid).ready} of ${resCount(sid).all} ready`); }
     case 'deck': return deckModal(el.dataset.s);
-    case 'disc': { const sid = el.dataset.s; return listModal(`${seatName(sid)}’s discard pile`, sid, zoneList(sid, 'discard').reverse(), mine(sid) ? PILE_ACTS.filter(p => p[0] !== 'discard') : []); }
+    case 'disc': { const sid = el.dataset.s; return listModal(`${seatName(sid)}’s discard pile`, sid, zoneList(sid, 'discard').reverse(), seen(sid) ? PILE_ACTS.filter(p => p[0] !== 'discard') : []); }
     case 'mclose': return mclose();
     // card detail actions
     case 'ldpilot': { const sid = iid.split('-')[0], lp = leaderPilot(BY[inst(iid).c]); if (!pilotTargets(sid).length) return toast('No friendly vehicle without a pilot');
@@ -2261,7 +2283,7 @@ async function handle(a, el, e) {
     case 'cprev': UI.page--; return render();
   }
 }
-document.addEventListener('change', e => { if (e.target.id === 'sn') { const n = +e.target.value; ls.set('ts-sn', n); document.querySelectorAll('.sdd').forEach(l => l.hidden = +l.dataset.n >= n); return; } if (e.target.id === 'viewas' && GAME) { GAME.view = e.target.value; UI.sel = null; schedule(); } });
+document.addEventListener('change', e => { if (e.target.id === 'bai' && GAME && isHost()) { ls.set('ts-ai', e.target.value); mp({ ai: e.target.value }); return; } if (e.target.id === 'sn') { const n = +e.target.value; ls.set('ts-sn', n); document.querySelectorAll('.sdd').forEach(l => l.hidden = +l.dataset.n >= n); return; } if (e.target.id === 'viewas' && GAME) { GAME.view = e.target.value; UI.sel = null; schedule(); } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'cq') { e.preventDefault(); $('[data-act="csearch"]')?.click(); }
   if (e.key === 'Enter' && e.target.id === 'dq') { e.preventDefault(); $('[data-act="dsearch"]')?.click(); }
