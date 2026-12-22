@@ -384,6 +384,10 @@ function def(inst) {
   if (c.t === 'Leader' && inst.side === 'U' && c.b) return { ...c, ...c.b, s: c.b.s || c.s, t: 'Leader Unit', as: c.as, front: c };
   return c;
 }
+// the arena a card belongs in: its printed arena, or the one a card ability moved it to (x.arn). null for non-units
+function homeArena(x) { if (!x) return null; const d = def(x); if (x.arn) return x.arn; const ar = (d.ar || [])[0]; if (!ar) return null; if (!/Unit/.test(d.t || '') && !x.tok && !(BY[x.c]?.t === 'Unit')) return null; return ar.toLowerCase(); }
+function arenaBlock(iid, z) { const x = inst(iid); if (!x || !['ground', 'space'].includes(z)) return ''; if (x.z === 'leader') return ''; const h = homeArena(x); const n = def(x).n;
+  if (!h) return `${n} isn’t a unit, so it can’t go into an arena`; if (h !== z) return `${n} is a ${h} unit, so it can only be in the ${h} arena (unless a card ability moves it)`; return ''; }
 function allCards() { const out = []; for (const sid in GAME.seats) for (const [iid, x] of Object.entries(GAME.seats[sid].cards || {})) out.push({ iid, sid, x }); return out; }
 function inst(iid) { const sid = iid.split('-')[0]; return GAME.seats[sid]?.cards?.[iid]; }
 function attachedTo(iid) { return allCards().filter(o => o.x.z === 'up' && o.x.at === iid); }
@@ -409,12 +413,13 @@ let K = 0; const nk = () => Date.now() * 10 + (K++ % 10);
 
 function cname(iid) { const x = inst(iid); if (!x) return '?'; const d = def(x); return d.n + (d.s ? ', ' + d.s : ''); }
 function setCard(iid, patch) { const sid = iid.split('-')[0]; sp(sid, { cards: { [iid]: patch } }); }
-function reset() { return { d: 0, sh: 0, xp: 0, ex: false, ctrl: null, at: null, pil: false, bp: 0, bh: 0, wk: 0, gtx: null }; }
+function reset() { return { d: 0, sh: 0, xp: 0, ex: false, ctrl: null, at: null, pil: false, bp: 0, bh: 0, wk: 0, gtx: null, arn: null }; }
 function clearBuffs() { for (const o of allCards()) if (o.x.bp || o.x.bh) setCard(o.iid, { bp: 0, bh: 0 }); sweepSoon(); }
 function moveTo(iid, z, opts = {}) {
   const sid = iid.split('-')[0], s = GAME.seats[sid], x = s.cards[iid]; if (!x) return;
   const from = x.z, d = def(x);
   if (x.tok && !['ground', 'space'].includes(z)) { setCard(iid, { z: 'gone' }); detachAll(iid); log(`${d.n} token removed`); return; }
+  if (['ground', 'space'].includes(z) && !opts.anyArena) { const h = homeArena(x); if (!h) { toast(`${d.n} isn’t a unit, so it can’t go into an arena`); return; } if (h !== z) z = h; }
   const leaving = ['ground', 'space', 'up'].includes(from) && !['ground', 'space', 'up'].includes(z);
   let patch = { z, k: nk() };
   if (['hand', 'discard', 'deck', 'resource', 'leader'].includes(z)) Object.assign(patch, reset(), { mp: x.c && BONUS[x.c] && BY[x.c]?.t === 'Upgrade' ? BONUS[x.c][0] : 0, mh: x.c && BONUS[x.c] && BY[x.c]?.t === 'Upgrade' ? BONUS[x.c][1] : 0 });
@@ -424,6 +429,7 @@ function moveTo(iid, z, opts = {}) {
   if (['ground', 'space'].includes(z)) { patch.at = null; if (opts.ctrl !== undefined) patch.ctrl = opts.ctrl === sid ? null : opts.ctrl; if (opts.ex !== undefined) patch.ex = opts.ex; }
   if (z === 'up') { patch.at = opts.at; }
   if (z === 'captured') { Object.assign(patch, reset(), { at: opts.at }); }
+  if (opts.anyArena && ['ground', 'space'].includes(z)) patch.arn = z; else if (!['ground', 'space'].includes(z) && x.arn) patch.arn = null;
   let deck = s.deck || [];
   if (from === 'deck' || deck.includes(iid)) deck = deck.filter(i => i !== iid);
   if (z === 'deck') { if (opts.bottom) deck = [...deck, iid]; else deck = [iid, ...deck]; }
@@ -863,6 +869,8 @@ const FX2 = [
   { k: 'draw', re: /Draw (\d+|a|two|three) cards?/i },
   { k: 'heal', re: /Heal (\d+) damage from (?:a|your|this) base/i },
   { k: 'readyself', re: /Ready this (?:unit|leader)\b/i },
+  { k: 'arenaself', re: /move this unit to the (ground|space) arena/i },
+  { k: 'arenamove', re: /Move an? ((?:enemy |friendly )?)(ground|space) unit to the (ground|space) arena/i },
   { k: 'healunit', re: new RegExp(`Heal (\\d+) damage from (an?|another|each) ${WORDS}unit`, 'i') },
   { k: 'healself', re: /Heal (\d+) damage from this unit/i },
   { k: 'shield', re: new RegExp(`Give (an?|\\d+) Shield tokens? to each of up to (\\d+) ${WORDS}units`, 'i'), upto: true },
@@ -914,6 +922,8 @@ function readFx(body) {
       case 'healunit': Object.assign(e, { n: +g[0], each: /each/i.test(g[1]), other: /another/i.test(g[1]), w: g[2] || '' }); break;
       case 'shield': case 'exp': if (f.upto) { Object.assign(e, { n: num(g[0]), upto: +g[1], left: +g[1], w: g[2] || '', excl: [] }); break; } Object.assign(e, { n: num(g[0]), each: /each/i.test(g[1]), other: /another/i.test(g[1]), w: g[2] || '' }); break;
       case 'shieldself': case 'expself': Object.assign(e, { n: num(g[0]), self: true }); break;
+      case 'arenaself': Object.assign(e, { to: g[0].toLowerCase(), self: true }); break;
+      case 'arenamove': Object.assign(e, { w: (g[0] || '') + g[1].toLowerCase() + ' ', to: g[2].toLowerCase() }); break;
       case 'weak': Object.assign(e, { each: /each/i.test(g[0]), other: /another/i.test(g[0]), w: g[1] || '' }); break;
       case 'exhaust': case 'ready': Object.assign(e, { each: /each|all/i.test(g[0]), other: /another/i.test(g[0]), w: g[1] || '' }); break;
       case 'buff': Object.assign(e, { each: /each/i.test(g[0]), other: /another/i.test(g[0]), w: g[1] || '', bp: +g[2].replace('–', '-'), bh: +g[3].replace('–', '-') }); break;
@@ -925,7 +935,7 @@ function readFx(body) {
   }
   return null;
 }
-const needsTarget = e => e && ['arenapow', 'weak', 'attackwith', 'decidetgt', 'capture', 'rescue', 'dmg', 'defeatn', 'defeat', 'healunit', 'shield', 'exp', 'exhaust', 'ready', 'buff', 'bounce'].includes(e.k) && !e.each || !!(e && e.ref && e.refT);
+const needsTarget = e => e && ['arenamove', 'arenapow', 'weak', 'attackwith', 'decidetgt', 'capture', 'rescue', 'dmg', 'defeatn', 'defeat', 'healunit', 'shield', 'exp', 'exhaust', 'ready', 'buff', 'bounce'].includes(e.k) && !e.each || !!(e && e.ref && e.refT);
 function fxTargets(e, sid, src, ctx) {
   if (!e) return [];
   if (e.k === 'capture') return captureTargets(e, sid, src, ctx || {}).filter(i => !immune(i, 'capture', sid));
@@ -974,6 +984,7 @@ function fxLabel(e) {
     buff: `Give ${e.bp >= 0 ? '+' : ''}${e.bp}/${e.bh >= 0 ? '+' : ''}${e.bh} this phase`, bounce: 'Return it to hand', token: `Create ${e.n} ${TOKENS[e.kind]?.n || 'token'}${e.n > 1 ? 's' : ''}` };
   Object.assign(L, { dmgref: `Deal ${e.n} damage to it`, shieldref: 'Give it a Shield', expref: `Give it ${e.n} Experience`, exhaustref: 'Exhaust it', readyref: 'Ready it', buffref: `Give it ${e.bp >= 0 ? '+' : ''}${e.bp}/${e.bh >= 0 ? '+' : ''}${e.bh} this phase`, buffself: `This unit gets ${e.bp >= 0 ? '+' : ''}${e.bp}/${e.bh >= 0 ? '+' : ''}${e.bh} this phase` });
   if (e.k === 'readyself') return 'Ready this unit';
+  if (e.k === 'arenaself') return `Move this unit to the ${e.to} arena`; if (e.k === 'arenamove') return `Move it to the ${e.to} arena`;
   if (e.k === 'playres') return `Play ${e.kind === 'upgrade' ? 'an upgrade' : e.kind === 'unit' ? 'a unit' : e.kind === 'plot' ? 'a Plot card' : e.kind === 'smuggle' ? 'a card with Smuggle' : 'a card'} from your resources`;
   if (e.k === 'arena') return 'Choose an arena'; if (e.k === 'arenapow') return `Choose the friendly unit that deals damage (${e.z} arena)`; if (e.k === 'weak') return 'Give a Weakness token';
   if (e.upto) return `${e.k === 'dmg' ? `Deal ${e.n} damage` : e.k === 'shield' ? 'Give a Shield' : `Give ${e.n} Experience`} (${e.upto - e.left + 1} of up to ${e.upto})`;
@@ -1010,6 +1021,8 @@ function applyFx2(sid, e, t, srcName, src) {
     case 'exhaust': for (const i of each) { setCard(i, { ex: true }); log(`${srcName}: exhausts ${cname(i)}`); } break;
     case 'ready': setCard(t, { ex: false }); log(`${srcName}: readies ${cname(t)}`); break;
     case 'playres': { mp({ fromres: { sid, kind: e.kind, aspect: e.aspect, on: e.on, ignore: e.ignore, disc: e.disc, n: srcName, round: GAME.meta.round, phase: GAME.meta.phase } }); const ok = zoneList(sid, 'resource').filter(i => resPlays(i).some(o => o.label === srcName)); if (!isBot(sid)) announce(ok.length ? `${srcName}: ${seatName(sid)} may play ${ok.map(cname).join(', ')} from their resources. Open your resources and use “▶ Play with ${srcName}”.` : `${srcName}: no card in ${seatName(sid)}’s resources can be played this way.`, ok); if (!ok.length) mp({ fromres: null }); break; }
+    case 'arenaself': if (src && inst(src) && ['ground', 'space'].includes(inst(src).z)) { moveTo(src, e.to, { anyArena: true }); log(`${srcName}: moves to the ${e.to} arena (it’s now a ${e.to} unit)`); } break;
+    case 'arenamove': if (t && inst(t)) { moveTo(t, e.to, { anyArena: true }); log(`${srcName}: ${cname(t)} moves to the ${e.to} arena (it’s now a ${e.to} unit)`); } break;
     case 'readyself': if (src && inst(src)) { setCard(src, { ex: false }); log(`${srcName}: readies itself`); } break;
     case 'readyres': { const ex = zoneList(sid, 'resource').filter(r => inst(r).ex).slice(0, e.n); const cards = {}; for (const r of ex) cards[r] = { ex: false }; if (ex.length) sp(sid, { cards }); log(`${srcName}: readies ${ex.length} resource${ex.length === 1 ? '' : 's'}`); break; }
     case 'buff': for (const i of each.filter(i => !(e.harm && immune(i, 'buff', sid)))) { const x = inst(i); setCard(i, { bp: (x.bp || 0) + e.bp, bh: (x.bh || 0) + e.bh }); log(`${srcName}: ${cname(i)} gets ${e.bp >= 0 ? '+' : ''}${e.bp}/${e.bh >= 0 ? '+' : ''}${e.bh} for this phase`); kill(i); } break;
@@ -1710,7 +1723,7 @@ function aiTick() {
   AI.timer = setTimeout(() => { AI.timer = 0; if (!GAME || AI.paused) return; const mm = GAME.meta; if (mm.phase !== m.phase || (mm.phase === 'action' && mm.active !== sid)) return aiTick(); withSeat(sid, job); aiTick(); }, ls.get('ts-aispeed', 900));
 }
 
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, aiAct, aiExec, aiPlots, moves, withSeat, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, homeArena, arenaBlock, aiAct, aiExec, aiPlots, moves, withSeat, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
 
 // ---------- views ----------
 let VIEW = 'play';
@@ -1944,9 +1957,10 @@ function detailHTML() {
   if (x.z === 'captured') { h += `<div><b>⛓ Captured, face down under ${esc(cname(x.at))}.</b> It stays out of play until it’s rescued, or until that unit leaves play.</div>`; a.push(B('rescue', 'Rescue'), B('to-discard', 'Discard')); }
   if (x.z === 'base') { a.push(ctl('Damage', 'd', x.d), B('heal5', 'Heal 5'), B('dmg5', '5 damage')); }
   if (x.z === 'resource') for (const o of resPlays(iid)) a.push(`<button class="sm pri" data-act="resplay" data-m="${o.mode}">▶ Play with ${esc(o.label)} (${o.cost})</button>`);
-  if (x.z === 'resource') a.push(B('exh', x.ex ? 'Ready' : 'Exhaust'), B('to-hand', 'To hand (Smuggle)'), B('to-discard', 'Discard'), B('to-ground', 'Play to ground'), B('to-space', 'Play to space'));
-  if (x.z === 'discard') a.push(B('to-hand', 'To hand'), B('to-deck', 'Top of deck'), B('to-deckb', 'Bottom of deck'), B('to-ground', 'Play to ground'), B('to-space', 'Play to space'), B('to-resource', 'Resource'));
-  if (x.z === 'deck') a.push(B('to-hand', 'To hand'), B('to-discard', 'Discard'), B('to-ground', 'Play to ground'), B('to-space', 'Play to space'), B('to-resource', 'Resource'), B('to-deckb', 'Bottom of deck'));
+  const ha = homeArena(x), toArena = ha ? [B('to-' + ha, `Play to ${ha}`)] : [];
+  if (x.z === 'resource') a.push(B('exh', x.ex ? 'Ready' : 'Exhaust'), B('to-hand', 'To hand (Smuggle)'), B('to-discard', 'Discard'), ...toArena);
+  if (x.z === 'discard') a.push(B('to-hand', 'To hand'), B('to-deck', 'Top of deck'), B('to-deckb', 'Bottom of deck'), ...toArena, B('to-resource', 'Resource'));
+  if (x.z === 'deck') a.push(B('to-hand', 'To hand'), B('to-discard', 'Discard'), ...toArena, B('to-resource', 'Resource'), B('to-deckb', 'Bottom of deck'));
   if (['ground', 'space', 'leader', 'base', 'up'].includes(x.z) && GAME.meta?.status === 'playing') {
     const holder = x.z === 'up' && !x.pil ? x.at : iid; const acts = x.z === 'up' && !x.pil ? actionsOf(holder).filter(q => q.src === iid) : actionsOf(iid);
     const actor = ctrlOf({ sid: holder.split('-')[0], x: inst(holder) || x });
@@ -2198,6 +2212,7 @@ async function handle(a, el, e) {
     case 'control': { const to = $('#ctrlto').value; return act(() => { setCard(iid, { ctrl: to === iid.split('-')[0] ? null : to }); log(`${seatName(to)} takes control of ${cname(iid)}`); }); }
     case 'to-hand': case 'to-discard': case 'to-resource': case 'to-ground': case 'to-space': case 'to-deck': case 'to-deckb': {
       const z = a.slice(3); const n = cname(iid), sid = iid.split('-')[0], from = inst(iid).z;
+      { const why = arenaBlock(iid, z); if (why) return toast(why); }
       return act(() => { if (z === 'deck' || z === 'deckb') moveTo(iid, 'deck', { bottom: z === 'deckb' }); else moveTo(iid, z, { ex: false }); const hid = from === 'hand' && z === 'resource' || from === 'deck' && z === 'hand'; log(`${seatName(sid)}: ${hid ? 'a card' : n} ${from} → ${z === 'deckb' ? 'bottom of deck' : z === 'deck' ? 'top of deck' : z}`); if (z !== 'ground' && z !== 'space') UI.sel = null; });
     }
     // modal actions
@@ -2212,6 +2227,7 @@ async function handle(a, el, e) {
     case 'm-planbot': act(() => { moveTo(el.dataset.i, 'deck', { bottom: true }); log(`${seatName(el.dataset.i.split('-')[0])} puts a card on the bottom of their deck`); }); return mclose();
     case 'm-hand': case 'm-ground': case 'm-space': case 'm-resource': case 'm-discard': case 'm-top': case 'm-bottom': case 'm-exh': {
       const i = el.dataset.i, z = a.slice(2), n = cname(i), sid = i.split('-')[0], from = inst(i).z;
+      { const why = arenaBlock(i, z); if (why) return toast(why); }
       act(() => { if (z === 'exh') setCard(i, { ex: !inst(i).ex }); else if (z === 'top' || z === 'bottom') moveTo(i, 'deck', { bottom: z === 'bottom' }); else moveTo(i, z, { ex: z === 'resource' ? false : undefined }); if (z !== 'exh') log(`${seatName(sid)}: ${from === 'deck' && (z === 'hand' || z === 'top' || z === 'bottom' || z === 'resource') ? 'a card' : n} ${from} → ${z}`); });
       el.closest('.it')?.remove(); return;
     }
@@ -2260,7 +2276,7 @@ function dragDests(iid) {
   if (x.z === 'up') return allCards().filter(o => ['ground', 'space'].includes(o.x.z) && o.iid !== x.at && (!isPilotOn({ x }) || canPilot(o.iid))).map(o => o.iid);
   return null;
 }
-document.addEventListener('dragover', e => { if (!DRAG) return; const z = e.target.closest('[data-drop],.cd[data-i]'); if (z) { e.preventDefault(); document.querySelectorAll('.drop').forEach(x => x.classList.remove('drop')); z.classList.add('drop'); } });
+document.addEventListener('dragover', e => { if (!DRAG) return; const z = e.target.closest('[data-drop],.cd[data-i]'); if (z && z.dataset.drop && GAME && arenaBlock(DRAG, z.dataset.drop)) return; if (z) { e.preventDefault(); document.querySelectorAll('.drop').forEach(x => x.classList.remove('drop')); z.classList.add('drop'); } });
 document.addEventListener('dragend', () => { DRAG = null; if (UI.dragDests) { UI.dragDests = null; setTimeout(decorate, 0); } document.querySelectorAll('.drop').forEach(x => x.classList.remove('drop')); });
 document.addEventListener('drop', e => {
   if (!DRAG || !GAME) return; e.preventDefault(); const iid = DRAG; DRAG = null; document.querySelectorAll('.drop').forEach(x => x.classList.remove('drop'));
@@ -2274,6 +2290,7 @@ document.addEventListener('drop', e => {
     if (t && (d.t === 'Upgrade') && ['ground', 'space', 'base'].includes(t.z)) return act(() => attach(iid, tid));
   }
   const z = e.target.closest('[data-drop]'); if (!z) return; const zone = z.dataset.drop, seat = z.dataset.seat; const n = cname(iid), from = x.z;
+  { const why = arenaBlock(iid, zone); if (why) { toast(why); return schedule(); } }
   act(() => {
     if (zone === 'ground' || zone === 'space') { if (x.z === 'leader') return deployLeader(iid); moveTo(iid, zone, { ctrl: seat, ex: ['ground', 'space'].includes(from) ? x.ex : from === 'hand' }); }
     else if (zone === 'deck') moveTo(iid, 'deck'); else moveTo(iid, zone);
