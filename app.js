@@ -777,12 +777,12 @@ function createToken(sid, kind, n = 1, ex = true, cu) {
   for (let i = 0; i < n; i++) { const iid = `${sid}-t${(t++).toString(36)}`; const ar = (cu?.ar || TOKENS[kind]?.ar || ['Ground'])[0].toLowerCase(); cards[iid] = { tok: kind, z: ar, ex, k: nk(), d: 0, ent: phaseKey(), ...(cu ? { cu } : {}), ...((TOKENS[kind]?.kw || []).includes('Shielded') ? { sh: 1 } : {}) }; }
   sp(sid, { cards, tok: t }); log(`${seatName(sid)} creates ${n} ${cu?.n || TOKENS[kind].n} token${n > 1 ? 's' : ''}`);
 }
-function resolveAttack(a, t, ap, dp, ow) {
+function resolveAttack(a, t, ap, dp, ow, first0) {
   try { mp({ lastpa: { a, t, k: phaseKey() } }); } catch { }
   const ax = inst(a), tx = inst(t); const asid = ctrlOf({ sid: a.split('-')[0], x: ax });
   setCard(a, { ex: true });
   if (tx.z === 'base') { try { mp({ hitb: { [t.split('-')[0]]: phaseKey() } }); } catch { } damage(t, ap, null, { by: asid }); log(`${cname(a)} attacks ${seatName(t.split('-')[0])}’s base for ${ap}`); return; }
-  const adt = def(ax).tx || ''; const deb = +(adt.match(/While this unit is attacking, the defending unit gets [–-](\d+)\/[–-]\d+/i)?.[1] || 0); const first = /deals combat damage before the defender/i.test(adt);
+  const adt = def(ax).tx || ''; const deb = +(adt.match(/While this unit is attacking, the defending unit gets [–-](\d+)\/[–-]\d+/i)?.[1] || 0); const first = !!first0 || adt.split('\n').some(l => !/^\s*On Attack/i.test(l) && /deals combat damage before the defend(?:er|ing unit)/i.test(l));
   if (deb) { setCard(t, { mh: (tx.mh || 0) - deb, mp: (tx.mp || 0) - deb }); tx.mh = (tx.mh || 0) - deb; tx.mp = (tx.mp || 0) - deb; dp = Math.max(0, dp - deb); log(`${cname(t)} gets −${deb}/−${deb} while defending against ${cname(a)}`); later(() => { const y = inst(t); if (y && ['ground', 'space'].includes(y.z)) setCard(t, { mh: (y.mh || 0) + deb, mp: (y.mp || 0) + deb }); }, 120); }
   const before = stats(t).rem, shielded = tx.sh > 0;
   const dealt = damage(t, ap, cname(a)); const killed = first && !shielded && ap >= before; if (killed) log(`${cname(a)} deals its combat damage first, so ${cname(t)} deals none back`); let back = dp > 0 && !killed ? damage(a, dp, cname(t)) : 0;
@@ -1162,6 +1162,7 @@ function readFx0(body) {
 const needsTarget = e => e && ['gainkw', 'powdmg', 'arenamove', 'arenapow', 'weak', 'attackwith', 'decidetgt', 'capture', 'rescue', 'dmg', 'defeatn', 'defeat', 'healunit', 'shield', 'exp', 'exhaust', 'ready', 'buff', 'bounce'].includes(e.k) && !e.each || !!(e && e.ref && e.refT);
 function fxTargets(e, sid, src, ctx) {
   if (!e) return [];
+  if (/\bdefub\b/.test(e.w || '')) { const P = GAME.meta.patk; const tx = P && inst(P.t); const out = tx && ['ground', 'space'].includes(tx.z) ? [P.t] : []; return [...out, ...live().map(o => baseOf(o)).filter(Boolean)]; }
   if (e.k === 'capture') return captureTargets(e, sid, src, ctx || {}).filter(i => !immune(i, 'capture', sid));
   if (e.k === 'attackwith') return attackWithTargets(e, sid, src);
   if (e.k === 'rescue') return rescueTargets(e, sid, src, ctx || {});
@@ -1205,6 +1206,7 @@ function fxTargets(e, sid, src, ctx) {
   }).map(o => o.iid));
 }
 function fxLabel(e) {
+  if (e.k === 'dmgdef') return `${e.n} damage to the defending unit`; if (e.k === 'exhdef') return `Exhaust the defending unit${e.n ? ` and deal ${e.n} damage to it` : ''}`; if (e.k === 'defups') return 'Defeat the defender’s upgrades'; if (e.k === 'atkmod') return 'Change this attack’s combat numbers';
   if (e.k === 'oppdo') return e.ctl ? 'An opponent takes control of it' : `An opponent: ${e.sub}`; if (e.k === 'paycost') return `Pay ${e.n}`; if (e.k === 'kwself') return `Gain ${e.kws} this phase`; if (e.k === 'xpshself') return 'Experience + Shield on this unit'; if (e.k === 'peropp') return `Exhaust a ${e.what} of each opponent`; if (e.k === 'topplay') return 'Look at your top card';
   if (e.k === 'players') return `Choose ${e.n === 'any' ? 'any number of' : e.n} player${e.n === 1 ? '' : 's'}: ${plLabel(e.cl)}`; if (e.k === 'eachpl') return `${e.who === 'opps' ? 'Each opponent' : 'Each player'}: ${plLabel(e.cl)}`; if (e.k === 'pickbase') return 'Choose a base';
   if (e?.k === 'search') return `Search the top ${e.n} cards of your deck`; if (e?.k === 'disclose') return `Disclose ${e.as.join(e.mode === 'all' ? ' + ' : ' or ')}`; if (e?.k === 'discard') return `Discard ${e.n > 50 ? 'cards' : e.n > 1 ? e.n + ' cards' : 'a card'} from your hand`; if (e?.k === 'oppdisc') return `${e.who[0].toUpperCase() + e.who.slice(1)} discards ${e.n > 1 ? e.n + ' cards' : 'a card'}`; if (e?.k === 'lookdisc') return `Look at an opponent's hand and discard a ${e.what}`; if (e?.k === 'mill') return `Discard ${e.n} from the top of a deck`;
@@ -1228,6 +1230,15 @@ function applyFx2(sid, e, t, srcName, src) {
   if (e.ref && !t) t = e.refT;
   const tz = t && !Array.isArray(t) && inst(t) ? inst(t).z : null;
   switch (e.k) {
+    case 'dmgdef': case 'exhdef': case 'defups': { const P = GAME.meta.patk; const d = P && inst(P.t); if (!d || !['ground', 'space'].includes(d.z)) { log(`${srcName}: the defender isn’t a unit, so nothing happens`); break; }
+      if (e.k === 'exhdef') { setCard(P.t, { ex: true }); log(`${srcName}: exhausts ${cname(P.t)}`); if (!e.n) break; }
+      if (e.k === 'defups') { const ups = attachedTo(P.t); for (const u of ups) defeat(u.iid); log(`${srcName}: defeats ${ups.length} upgrade${ups.length === 1 ? '' : 's'} on ${cname(P.t)}`); break; }
+      let n = e.n; if (e.ifup && src && attachedTo(src).length) n = e.n2; if (e.nfn === 'disccost') n = new Set(zoneList(sid, 'discard').map(i => def(inst(i)).c || 0)).size;
+      if (n > 0) { const sh0 = d.sh || 0; damage(P.t, n, srcName, { by: sid, ability: true }); if (!(sh0 && (inst(P.t)?.sh || 0) < sh0)) log(`${srcName}: ${n} damage to ${cname(P.t)}`); kill(P.t); } break; }
+    case 'atkmod': { const P = GAME.meta.patk; if (!P) { log(`${srcName}: no attack in progress`); break; } const md = { ...(P.mod || {}) };
+      let ap = e.ap || 0; if (e.perdmg) { const tx = inst(P.t); const ds = tx ? (tx.z === 'base' ? P.t.split('-')[0] : ctrlOf({ sid: P.t.split('-')[0], x: tx })) : null; ap *= ds ? unitsOf(ds).filter(u => u.x.d > 0).length : 0; }
+      md.ap = (md.ap || 0) + ap; md.dp = (md.dp || 0) + (e.dp || 0); if (e.ow) md.ow = true; if (e.first) md.first = true; if (e.nodmg) md.nodmg = true; mp({ patk: { ...P, mod: md } }); GAME.meta.patk = { ...P, mod: md };
+      log(`${srcName}: ${[ap ? `${cname(P.a)} gets +${ap}/+0` : '', e.dp ? `the defender gets ${e.dp}/−0` : '', e.ow ? 'Overwhelm' : '', e.first ? 'deals combat damage first' : '', e.nodmg ? `no combat damage to ${cname(P.a)}` : ''].filter(Boolean).join(', ')} for this attack`); break; }
     case 'dmg': for (const i of each) { if (!i || !inst(i)) continue; if (inst(i).z === 'base') { damage(i, e.n, srcName, { by: sid, ability: true }); log(`${srcName}: ${e.n} damage to ${seatName(i.split('-')[0])}’s base`); continue; } const got = damage(i, e.n, srcName, { by: sid, ability: true }); log(`${srcName}: ${got} damage to ${cname(i)}${got < e.n ? ` (${e.n - got} prevented)` : ''}`); kill(i); } break;
     case 'dmgref': { if (!t || !inst(t) || !['ground', 'space'].includes(inst(t).z)) break; const got = damage(t, e.n, srcName, { by: sid, ability: true }); log(`${srcName}: ${got} damage to ${cname(t)}`); kill(t); break; }
     case 'shieldref': if (t && inst(t)) { setCard(t, { sh: (inst(t).sh || 0) + e.n }); log(`${srcName}: ${cname(t)} gets a Shield`); } break;
@@ -1317,6 +1328,15 @@ function chainNext(sid, e, t, srcName, src, tz) {
 
 // ---------- more effect shapes (found in bot test games) ----------
 function readExtra(body) { let m;
+  const RX = (mm, o) => ({ txt: mm[0].trim(), pre: '', rest: body.slice(mm.index + mm[0].length), ...o });
+  if ((m = body.match(/^\s*Deal (\d+) damage to the defending unit\. If this unit is upgraded, deal (\d+) damage to the defending unit instead\.?/i))) return RX(m, { k: 'dmgdef', n: +m[1], n2: +m[2], ifup: true });
+  if ((m = body.match(/^\s*Deal (\d+) damage to the (?:defending unit|defender)( or (?:to )?a base)?\.?/i))) return m[2] ? RX(m, { k: 'dmg', n: +m[1], w: 'defub', harm: true }) : RX(m, { k: 'dmgdef', n: +m[1] });
+  if ((m = body.match(/^\s*Deal 1 damage to the defending unit for each different cost among cards in your discard pile\.?/i))) return RX(m, { k: 'dmgdef', n: 1, nfn: 'disccost' });
+  if ((m = body.match(/^\s*Exhaust the (?:defending unit|defender)(?: and deal (\d+) damage to it)?\.?[”"]?/i))) return RX(m, { k: 'exhdef', n: m[1] ? +m[1] : 0 });
+  if ((m = body.match(/^\s*Defeat all upgrades on the defending unit\.?/i))) return RX(m, { k: 'defups' });
+  if ((m = body.match(/^\s*(?:The defending unit|it) gets [–-](\d+)\/[–-]0 for this attack\.?[”"]?/i))) return RX(m, { k: 'atkmod', dp: -m[1] });
+  if ((m = body.match(/^\s*(?:this unit gets|give this unit) \+(\d+)\/\+0( and gains Overwhelm)? for this attack( for each damaged unit the defending player controls)?( and deals combat damage before the defending unit)?\.?/i))) return RX(m, { k: 'atkmod', ap: +m[1], ow: !!m[2], perdmg: !!m[3], first: !!m[4] });
+  if ((m = body.match(/^\s*Prevent all combat damage that would be dealt to this unit for this attack\.?/i))) return RX(m, { k: 'atkmod', nodmg: true });
   if ((m = body.match(/^\s*Choose an? (enemy |friendly )?unit\.\s*Deal (\d+) damage to it for each friendly ([A-Za-z]+) unit\.?/i))) return { k: 'dmg', n: 0, per: +m[2], nfn: 'pertr', ptr: m[3], w: (m[1] || ''), harm: true, txt: m[0].trim(), pre: '', rest: body.slice(m.index + m[0].length) };
   if ((m = body.match(/^\s*attack an enemy unit with it\.?/i))) return { k: 'attackwith', txt: m[0].trim(), self: true, other: false, w: '', aspects: [], traits: [], costLe: null, exOk: true, noBase: true, bonus: { p: 0, ow: false, sab: false, rs: 0 }, pre: '', rest: body.slice(m.index + m[0].length) };
   // "An opponent deals 1 damage to a unit." / "heals 1 damage from their base" / "creates a Beast token" / "takes control of this unit"
@@ -1368,6 +1388,16 @@ function evalCond(sid, c, src) { c = String(c).trim(); let m; const pa = GAME.me
   if (/^the defending player controls no ready resources$/i.test(c)) { if (!pa) return null; const o = pa.t.split('-')[0]; return readyRes(o).length === 0; }
   if (/^a friendly unit was defeated this phase$/i.test(c)) return defeatedThisPhase().some(x => x.s === sid);
   if (/^this unit survived$/i.test(c)) return !!(src && inst(src) && ['ground', 'space'].includes(inst(src).z));
+  { const P = GAME.meta.patk; const tx = P && inst(P.t); const isU = tx && ['ground', 'space'].includes(tx.z); const dsid = P && tx ? (tx.z === 'base' ? P.t.split('-')[0] : ctrlOf({ sid: P.t.split('-')[0], x: tx })) : null;
+    if (P && /^the defending unit is exhausted$/i.test(c)) return !!(isU && tx.ex);
+    if (P && /^the defending unit has a Bounty$/i.test(c)) return !!(isU && /Bounty\s*[—–-]/.test((def(tx).tx || '') + attachedTo(P.t).map(u => def(u.x).tx || '').join(' ')));
+    if (P && /^the defending unit isn['’]t a Droid or Vehicle$/i.test(c)) return !!(isU && !hasTraitW(def(tx), 'Droid') && !hasTraitW(def(tx), 'Vehicle'));
+    if (P && /^the defending player controls more resources than you$/i.test(c)) return resCount(dsid).all > resCount(sid).all;
+    if (P && /^this unit (?:is attacking a unit|isn['’]t attacking a base)$/i.test(c)) return !!isU;
+    if (P && /^this unit is attacking an exhausted unit that didn['’]t enter play this round$/i.test(c)) return !!(isU && tx.ex && tx.pr !== GAME.meta.round && tx.ent !== phaseKey());
+    if (/^this unit is upgraded$/i.test(c)) return !!(src && attachedTo(src).length);
+    if (/^this unit has (\d+) or more (?:remaining HP|power)$/i.test(c)) { const mm = c.match(/(\d+) or more (remaining HP|power)/i); return !!(src && inst(src) && (/power/i.test(mm[2]) ? stats(src).p : stats(src).rem) >= +mm[1]); }
+  }
   return null; }
 
 // ---------- "Choose N players / a base" and "Each player / each opponent …" ----------
@@ -2000,7 +2030,7 @@ function applyConditions(body, sid, src) {
   return { body: b, note };
 }
 // mandatory effects with nothing to choose are applied at once
-const AUTO_KINDS = ['kwself', 'xpshself', 'eachpl', 'recur', 'resself', 'search', 'discard', 'oppdisc', 'lookdisc', 'mill', 'discwin', 'readyself', 'expself', 'shieldself', 'healself', 'draw', 'token', 'readyres', 'heal', 'dmgself'];
+const AUTO_KINDS = ['dmgdef', 'exhdef', 'defups', 'atkmod', 'kwself', 'xpshself', 'eachpl', 'recur', 'resself', 'search', 'discard', 'oppdisc', 'lookdisc', 'mill', 'discwin', 'readyself', 'expself', 'shieldself', 'healself', 'draw', 'token', 'readyres', 'heal', 'dmgself'];
 // ---- the queue ----
 function pendingTrigs() { return Object.entries(GAME?.meta?.trig || {}).filter(([, t]) => t).sort((a, b) => (a[1].late ? 1 : 0) - (b[1].late ? 1 : 0) || a[1].k - b[1].k).map(([id, t]) => ({ id, ...t })); }
 function fire(list, sid) {
@@ -2077,7 +2107,8 @@ function aiResolveTrig(tr) {
 // startAttack fires On Attack (attacker) and On Defense (defender) first; damage waits until those prompts are resolved.
 function startAttack(a, t, o) {
   const ax = inst(a), me = ctrlOf({ sid: a.split('-')[0], x: ax }); setCard(a, { ex: true });
-  mp({ patk: { a, t, ...o } });
+  let base0 = null; try { const s0 = simAttack(a, t); base0 = { ap0: s0.ap, dp0: s0.dp }; } catch { }
+  mp({ patk: { a, t, ...o, ...(base0 || {}) } });
   fireFor(a, 'On Attack', me);
   const tx = inst(t); if (tx && tx.z !== 'base') fireFor(t, 'On Defense');
   watch(l => /^when a friendly .*unit attacks$/.test(l) && hasTrait(def(ax), l), me);
@@ -2090,7 +2121,11 @@ function continueAttack() {
   const me = ctrlOf({ sid: a.split('-')[0], x: ax });
   if (pa.sab && tx.sh) { setCard(t, { sh: 0 }); log(`Saboteur: ${cname(t)} loses its Shields`); }
   const raid = kwNum(def(ax), 'Raid'); if (raid) log(`Raid ${raid}: ${cname(a)} gets +${raid} power for this attack`);
-  resolveAttack(a, t, pa.ap, pa.dp, pa.ow);
+  let ap = pa.ap, dp = pa.dp; const md = pa.mod || {};
+  if (pa.ap0 != null) { try { const s2 = simAttack(a, t); ap = (pa.ap ?? s2.ap) + (s2.ap - pa.ap0); dp = (pa.dp ?? s2.dp) + (s2.dp - pa.dp0); } catch { } }
+  ap = Math.max(0, (ap || 0) + (md.ap || 0)); dp = md.nodmg ? 0 : Math.max(0, (dp || 0) + (md.dp || 0));
+  if ((ap !== pa.ap || dp !== pa.dp) && tx.z !== 'base') log(`After its abilities: ${cname(a)} deals ${ap}, ${cname(t)} deals back ${dp}`); else if (ap !== pa.ap) log(`After its abilities: ${cname(a)} deals ${ap}`);
+  resolveAttack(a, t, ap, dp, pa.ow || md.ow, md.first);
   if (pa.rs > 0) { const b = baseOf(me); const d = inst(b)?.d || 0; setCard(b, { d: Math.max(0, d - pa.rs) }); log(`Restore ${pa.rs}: ${seatName(me)} heals ${Math.min(pa.rs, d)} from their base`); }
   UI.arrow = { a, t, until: Date.now() + 900 };
   setTimeout(() => { if (!GAME) return; const x = inst(a); if (x && ['ground', 'space'].includes(x.z)) fireFor(a, 'When Attack Ends', me); clearSupport(a); schedule(); }, 150);
