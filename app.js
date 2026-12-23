@@ -51,15 +51,17 @@ async function loadData() {
   const [cards, samp, art] = await Promise.all([
     loadJSON('cards.json', n => { const l = $('.loading'); if (l) l.textContent = `Loading the card database… ${Math.round(n / 1024)} KB`; }),
     loadJSON('samples.json'), loadJSON('art.json').catch(() => null)]);
-  ARTMAP = art; CARDS = cards; for (const c of cards) { BY[c.id] = c; (IDX[norm(c.n) + '|' + norm(c.s)] ||= []).push(c); (IDX[norm(c.n)] ||= []).push(c); }
+  ARTMAP = art; CARDS = cards; for (const c of cards) { for (const o of [c, c.b]) if (o && /\{unique\}/.test(o.tx || '')) { o.txd = o.tx; o.tx = uniqWords(o.tx); } BY[c.id] = c; (IDX[norm(c.n) + '|' + norm(c.s)] ||= []).push(c); (IDX[norm(c.n)] ||= []).push(c); }
   BONUS = samp.bonus || {}; for (const c of cards) if (c.up && c.t === 'Upgrade' && !BONUS[c.id]) BONUS[c.id] = c.up; SAMPLES = samp.decks.map(d => ({ ...d, id: 'sample-' + norm(d.name).replace(/ /g, '-'), sample: true }));
 }
 async function loadPrintings() { if (!PRINT) { try { PRINT = await loadJSON('printings.json'); } catch { PRINT = {}; } } return PRINT; }
 const setKey = (s, n) => `${String(s).toUpperCase()}_${String(parseInt(n, 10)).padStart(3, '0')}`;
 function bySetNum(s, n) { const k = setKey(s, n); const p = PRINT && PRINT[k]; if (p && BY[p]) return BY[p]; return CARDS.find(c => setKey(c.set, c.num) === k); }
 
+// ⟡ is the unique symbol. The official data's lexical text mislabels it as {cunning}, so cards.json was corrected from the printed icons.
+function uniqWords(t) { return String(t).replace(/non-\{unique\}(?:\s*\(non-unique\))?\s*/g, 'non-unique ').replace(/\s*\{unique\}(?:\s*\(unique\))?(?=[,.”"])/g, ' unique').replace(/\s*\{unique\}(?:\s*\(unique\))?\s*/g, ' unique '); }
 function icons(t) {
-  return esc(t).replace(/\{cost_(\d+)\}/g, '<span class="ic">$1</span>').replace(/\{exhaust\}/g, '<span class="ic">⟳</span>')
+  return esc(t).replace(/\{cost_(\d+)\}/g, '<span class="ic">$1</span>').replace(/\{exhaust\}/g, '<span class="ic">⟳</span>').replace(/\{unique\}/g, '<span class="uq" title="">⟡</span>')
     .replace(/\{(vigilance|command|aggression|cunning|heroism|villainy)\}/g, (m, a) => `<span class="asp" style="background:${ASP[ASPI[a]]};color:${a === 'heroism' ? '#2a1d12' : '#fff'}">${ASPI[a]}</span>`);
 }
 const plain = t => String(t || '').replace(/\{cost_(\d+)\}/g, '[$1]').replace(/\{exhaust\}/g, '[exhaust]').replace(/\{(\w+)\}/g, '[$1]');
@@ -538,8 +540,13 @@ function moveTo(iid, z, opts = {}) {
   if (leaving || (from === 'ground' || from === 'space') && z === 'leader') detachAll(iid);
   if (['ground', 'space'].includes(from) && !['ground', 'space', 'up'].includes(z)) { const who = ctrlOf({ sid, x }), info = { iid, who, n: d.n }; later(() => { for (const o of live()) if (o !== who) watch(l => l === 'when an enemy unit leaves play', o, info); }); }
   if (from === 'up' && z === 'discard' && !x.pil) { const who = ctrlOf({ sid, x }), info = { iid, who, n: d.n }; later(() => watch(l => l === 'when a friendly upgrade is defeated', who, info)); }
+  if (['ground', 'space', 'up'].includes(z) && !['ground', 'space', 'up'].includes(from) && d.u && !x.tok) later(() => uniqueRule(iid));
   sweepSoon();
 }
+// Unique rule: a player can control only one copy of a ⟡ (unique) card with the same name and subtitle. The older copy is defeated.
+function uniqueRule(iid) { const x = inst(iid); if (!x || !['ground', 'space', 'up'].includes(x.z)) return; const c = BY[x.c]; if (!c?.u) return; const who = ctrlOf({ sid: iid.split('-')[0], x });
+  const dup = allCards().filter(o => o.iid !== iid && ['ground', 'space', 'up'].includes(o.x.z) && !o.x.tok && BY[o.x.c] && BY[o.x.c].n === c.n && (BY[o.x.c].s || '') === (c.s || '') && ctrlOf(o) === who);
+  for (const o of dup) { log(`Unique rule: ${seatName(who)} can control only one ⟡ ${c.n}${c.s ? ', ' + c.s : ''}, so the older copy is defeated`); defeat(o.iid); } }
 function detachAll(iid) {
   for (const u of attachedTo(iid)) { if (BY[u.x.c]?.t === 'Leader') { setCard(u.iid, { z: 'leader', side: 'L', at: null, ex: true, pil: false, d: 0, sh: 0, xp: 0, mp: 0, mh: 0, ctrl: null, k: nk() }); log(`${BY[u.x.c].n} (leader pilot) is defeated and returns to the leader zone`); } else moveTo(u.iid, 'discard'); }
   for (const c of capturedBy(iid)) rescue(c.iid, 'its guard left play');
@@ -1051,7 +1058,7 @@ function attachCondOk(tx, d) { const m = String(tx || '').match(/If attached uni
   return m[1].replace(/\bunit\b/ig, '').split(/\s+or\s+/).some(w => { w = w.trim().replace(/^an?\s+/i, ''); const neg = /^non-\s*/i.test(w); w = w.replace(/^non-\s*/i, ''); const a = w.match(/^\{(\w+)\}$/); const has = a ? (d.as || []).includes(ASPI[a[1]]) : (d.tr || []).some(t => t.toLowerCase() === w.toLowerCase()) || (d.n || '').toLowerCase() === w.toLowerCase(); return neg ? !has : has; }); }
 // ---- effects we can read, and who they can target ----
 const TRAITW = "Vehicle|Trooper|Fighter|Creature|Force|Droid|Jedi|Clone|Sith|Mandalorian|Imperial|Rebel|Republic|Separatist|Underworld|Official|Spectre|Transport|Resistance|Pilot|Inquisitor|Bounty Hunter|Capital Ship|First Order|Wookiee|Ewok|Tusken|Jawa|Hutt|Speeder|Walker|Night|Gungan|Naboo|Twi'lek|Learner|Fringe|New Republic|Kaminoan|Innate";
-const WORDS = `((?:enemy |friendly |other |another |different |ground |space |entered |non-leader |non-unique |non-token |token |undamaged |damaged |unupgraded |upgraded |exhausted |ready |leader |(?:non-)?\\{\\w+\\}\\s*|(?:non-)?(?:${TRAITW}) )*)`;
+const WORDS = `((?:enemy |friendly |other |another |different |ground |space |entered |non-leader |non-unique |unique |non-token |token |undamaged |damaged |unupgraded |upgraded |exhausted |ready |leader |(?:non-)?\\{\\w+\\}\\s*|(?:non-)?(?:${TRAITW}) )*)`;
 const FX2 = [
   { k: 'dmg', re: new RegExp(`Deal (\\d+) damage to each of up to (\\d+) ${WORDS}units?( in this arena)?`, 'i'), harm: true, upto: true },
   { k: 'dmg', re: new RegExp(`Deal (\\d+) damage to (an?|another|each|each other) ${WORDS}units?( or (?:to )?(?:a )?base)?((?: with (\\d+) or (more|less) (remaining HP|power|HP)| that costs (\\d+) or less| in the same arena| in this arena| in the defending unit's arena| with a Bounty| the defending player controls| that player controls)?)`, 'i'), harm: true },
@@ -1104,6 +1111,7 @@ function readFx(body) { const e = readFx0(body); const nop = s => !/\S/.test(Str
   return e; }
 function readFx0(body) {
   body = String(body || '').replace(/\u2011/g, '-').replace(/\b((?:friendly |enemy |other |another )*)unit that entered play this phase/gi, '$1entered unit');
+  body = body.replace(/\bExhaust any number of /i, 'Exhaust up to 99 ');
   body = body.replace(/^(\s*)Choose (an? (?:[\w{}-]+ )*?unit)\.\s*It gets ([+\-–]\d+\/[+\-–]\d+) for this phase\./i, '$1Give $2 $3 for this phase.');
   { const x = readExtra(body); if (x) return x; }
   { const ch = readChoose(body); if (ch) return ch; }
@@ -1159,9 +1167,11 @@ function readFx0(body) {
   }
   return null;
 }
-const needsTarget = e => e && ['kwxp', 'gainkw', 'powdmg', 'arenamove', 'arenapow', 'weak', 'attackwith', 'decidetgt', 'capture', 'rescue', 'dmg', 'defeatn', 'defeat', 'healunit', 'shield', 'exp', 'exhaust', 'ready', 'buff', 'bounce'].includes(e.k) && !e.each || !!(e && e.ref && e.refT);
+const needsTarget = e => e && ['upg', 'upgall', 'kwxp', 'gainkw', 'powdmg', 'arenamove', 'arenapow', 'weak', 'attackwith', 'decidetgt', 'capture', 'rescue', 'dmg', 'defeatn', 'defeat', 'healunit', 'shield', 'exp', 'exhaust', 'ready', 'buff', 'bounce'].includes(e.k) && !e.each || !!(e && e.ref && e.refT);
 function fxTargets(e, sid, src, ctx) {
   if (!e) return [];
+  if (e.k === 'upg') return allCards().filter(o => o.x.z === 'up' && upgOk(o, e, sid)).map(o => o.iid);
+  if (e.k === 'upgall') return allCards().filter(o => ['ground', 'space'].includes(o.x.z) && attachedTo(o.iid).some(u => upgOk(u, e, sid))).map(o => o.iid);
   if (e.k === 'kwxp') return allCards().filter(o => ['ground', 'space'].includes(o.x.z) && kwCount(o.iid) > (o.x.xp || 0)).map(o => o.iid);
   if (/\bdefub\b/.test(e.w || '')) { const P = GAME.meta.patk; const tx = P && inst(P.t); const out = tx && ['ground', 'space'].includes(tx.z) ? [P.t] : []; return [...out, ...live().map(o => baseOf(o)).filter(Boolean)]; }
   if (e.k === 'capture') return captureTargets(e, sid, src, ctx || {}).filter(i => !immune(i, 'capture', sid));
@@ -1172,7 +1182,7 @@ function fxTargets(e, sid, src, ctx) {
   if (e.ref) return e.refT && inst(e.refT) && ['ground', 'space'].includes(inst(e.refT).z) && !immune(e.refT, e.k, sid) ? [e.refT] : [];
   if (!needsTarget(e) && !e.each) return [];
   const w = (e.w || '').toLowerCase(), sx = src && inst(src);
-  const toks = w.replace(/\}/g, '} ').split(/\s+/).filter(Boolean), traitT = toks.filter(t => !/^(enemy|friendly|other|another|different|ground|space|non-leader|non-unique|non-token|token|undamaged|damaged|unupgraded|upgraded|exhausted|ready|leader|samearena|thisarena|defctl|entered|non-vehicle|vehicle|trooper|fighter)$/.test(t));
+  const toks = w.replace(/\}/g, '} ').split(/\s+/).filter(Boolean), traitT = toks.filter(t => !/^(enemy|friendly|other|another|different|ground|space|non-leader|non-unique|unique|non-token|token|undamaged|damaged|unupgraded|upgraded|exhausted|ready|leader|samearena|thisarena|defctl|entered|non-vehicle|vehicle|trooper|fighter)$/.test(t));
   const srcZ = sx && ['ground', 'space'].includes(sx.z) ? sx.z : (GAME.meta.patk && inst(GAME.meta.patk.a)?.z);
   const bases = e.orBase ? live().filter(o => !(w.includes('enemy') && o === sid) && !(w.includes('friendly') && o !== sid)).map(baseOf).filter(Boolean) : [];
   return bases.concat(allCards().filter(o => ['ground', 'space'].includes(o.x.z)).filter(o => {
@@ -1195,6 +1205,7 @@ function fxTargets(e, sid, src, ctx) {
     if (w.includes('enemy') && c === sid) return false; if (w.includes('friendly') && c !== sid) return false;
     if ((w.includes('other') || e.other) && o.iid === src) return false;
     if (w.includes('ground') && o.x.z !== 'ground') return false; if (w.includes('space') && o.x.z !== 'space') return false;
+    if (/\bnon-unique\b/.test(w) && d.u && !o.x.tok) return false; if (/(^|\s)unique\b/.test(w) && !(d.u && !o.x.tok)) return false;
     if (w.includes('non-leader') && BY[o.x.c]?.t === 'Leader') return false; if (/\bleader\b/.test(w.replace('non-leader', '')) && BY[o.x.c]?.t !== 'Leader') return false;
     if (/(^|\s)damaged\b/.test(w) && !o.x.d) return false; if (/(^|\s)exhausted\b/.test(w) && !o.x.ex) return false; if (/\bready\b/.test(w) && o.x.ex) return false;
     for (const tr of ['Vehicle', 'Trooper', 'Fighter']) if (w.includes(tr.toLowerCase()) && !(d.tr || []).includes(tr)) return false;
@@ -1207,6 +1218,7 @@ function fxTargets(e, sid, src, ctx) {
   }).map(o => o.iid));
 }
 function fxLabel(e) {
+  if (e.k === 'upg' || e.k === 'upgall') return `${e.how === 'return' ? 'Return' : 'Defeat'} ${e.k === 'upgall' ? 'all matching upgrades on a unit' : `${/non-unique/.test(e.w) ? 'a non-unique ' : /unique/.test(e.w) ? 'a unique ' : 'an '}upgrade`}${e.lim != null ? ` (cost ${e.lim} or less)` : ''}${e.how === 'return' ? ' to its owner’s hand' : ''}`;
   if (e.k === 'kwxp') return `Experience + ${e.n} damage (unit with more keywords than Experience)`;
   if (e.k === 'dmgdef') return `${e.n} damage to the defending unit`; if (e.k === 'exhdef') return `Exhaust the defending unit${e.n ? ` and deal ${e.n} damage to it` : ''}`; if (e.k === 'defups') return 'Defeat the defender’s upgrades'; if (e.k === 'atkmod') return 'Change this attack’s combat numbers';
   if (e.k === 'oppdo') return e.ctl ? 'An opponent takes control of it' : `An opponent: ${e.sub}`; if (e.k === 'paycost') return `Pay ${e.n}`; if (e.k === 'kwself') return `Gain ${e.kws} this phase`; if (e.k === 'xpshself') return 'Experience + Shield on this unit'; if (e.k === 'peropp') return `Exhaust a ${e.what} of each opponent`; if (e.k === 'topplay') return 'Look at your top card';
@@ -1222,10 +1234,17 @@ function fxLabel(e) {
   if (e.k === 'arenaself') return `Move this unit to the ${e.to} arena`; if (e.k === 'arenamove') return `Move it to the ${e.to} arena`;
   if (e.k === 'playres') return `Play ${e.kind === 'upgrade' ? 'an upgrade' : e.kind === 'unit' ? 'a unit' : e.kind === 'plot' ? 'a Plot card' : e.kind === 'smuggle' ? 'a card with Smuggle' : 'a card'} from your resources`;
   if (e.k === 'arena') return 'Choose an arena'; if (e.k === 'arenapow') return `Choose the friendly unit that deals damage (${e.z} arena)`; if (e.k === 'weak') return 'Give a Weakness token';
-  if (e.upto) return `${e.k === 'dmg' ? `Deal ${e.n} damage` : e.k === 'shield' ? 'Give a Shield' : e.k === 'exhaust' ? 'Exhaust a unit' : `Give ${e.n} Experience`} (${e.upto - e.left + 1} of up to ${e.upto})`;
+  if (e.upto) return `${e.k === 'dmg' ? `Deal ${e.n} damage` : e.k === 'shield' ? 'Give a Shield' : e.k === 'exhaust' ? 'Exhaust a unit' : `Give ${e.n} Experience`} (${e.upto >= 99 ? `pick ${e.upto - e.left + 1}, any number` : `${e.upto - e.left + 1} of up to ${e.upto}`})`;
   return L[e.k] || e.k;
 }
 // apply an effect; t = chosen target (unit iid or base iid) when the effect needs one
+// upgrade filters: non-unique / unique (⟡), non-{aspect}, friendly / enemy, cost limit. Leader pilots are leaders, not upgrade cards.
+function upgOk(o, e, sid) { const d = def(o.x), w = e.w || ''; if (!o.x || o.x.z !== 'up') return false; if (BY[o.x.c]?.t === 'Leader') return false;
+  const host = inst(o.x.at); const hostCtl = host ? (host.z === 'base' ? o.x.at.split('-')[0] : ctrlOf({ sid: o.x.at.split('-')[0], x: host })) : o.iid.split('-')[0];
+  if (/\bnon-unique\b/.test(w) && d.u) return false; if (/(^|\s)unique\b/.test(w) && !d.u) return false;
+  for (const a of w.matchAll(/(non-)?\{(\w+)\}/g)) { const has = (d.as || []).includes(ASPI[a[2]]); if (a[1] ? has : !has) return false; }
+  if (/\bfriendly\b/.test(w) && hostCtl !== sid) return false; if (/\benemy\b/.test(w) && hostCtl === sid) return false;
+  if (e.lim != null && (d.c || 0) > e.lim) return false; return true; }
 function kwCount(iid) { const x = inst(iid); return x ? kwOf(def(x)).length : 0; }
 function applyFx2(sid, e, t, srcName, src) {
   const kill = iid => later(() => { const x = inst(iid); if (x && ['ground', 'space'].includes(x.z) && stats(iid).rem <= 0) defeat(iid); });
@@ -1233,6 +1252,9 @@ function applyFx2(sid, e, t, srcName, src) {
   if (e.ref && !t) t = e.refT;
   const tz = t && !Array.isArray(t) && inst(t) ? inst(t).z : null;
   switch (e.k) {
+    case 'upg': case 'upgall': { if (!t || !inst(t)) break; const list = e.k === 'upg' ? [t] : attachedTo(t).filter(u => upgOk(u, e, sid)).map(u => u.iid);
+      for (const u of list) { const n = cname(u); if (e.how === 'return') { moveTo(u, 'hand'); log(`${srcName}: returns ${n} to its owner’s hand`); } else { defeat(u); log(`${srcName}: defeats ${n}`); } }
+      if (!list.length) log(`${srcName}: no matching upgrade`); break; }
     case 'kwxp': { if (!t || !inst(t)) break; const k = kwCount(t), xp = inst(t).xp || 0; if (k <= xp) { log(`${srcName}: ${cname(t)} has ${k} keyword${k === 1 ? '' : 's'} and ${xp} Experience, so nothing happens`); break; }
       setCard(t, { xp: xp + 1 }); log(`${srcName}: ${cname(t)} (${k} keyword${k === 1 ? '' : 's'}: ${kwOf(def(inst(t))).join(', ')}) gets an Experience token`); damage(t, e.n, srcName, { by: sid, ability: true }); log(`${srcName}: then ${e.n} damage to ${cname(t)}`); kill(t); break; }
     case 'dmgdef': case 'exhdef': case 'defups': { const P = GAME.meta.patk; const d = P && inst(P.t); if (!d || !['ground', 'space'].includes(d.z)) { log(`${srcName}: the defender isn’t a unit, so nothing happens`); break; }
@@ -1333,6 +1355,9 @@ function chainNext(sid, e, t, srcName, src, tz) {
 
 // ---------- more effect shapes (found in bot test games) ----------
 function readExtra(body) { let m;
+  if ((m = body.match(/^\s*(defeat|return) (an?|all) ((?:(?:non-)?unique |(?:non-)?\{\w+\}\s*|friendly |enemy )*)upgrades?(?: that costs (\d+) or less)?( on a unit)?(?: to (?:its|their) owner['’]s hand)?\.?/i)) && !/^\s*\S+ \S+ [^.]*? on it\b/i.test(body.slice(0, m[0].length + 6))) {
+    const all = /^all$/i.test(m[2]); if (all && !m[5]) return null;
+    return { k: all ? 'upgall' : 'upg', how: m[1].toLowerCase(), w: m[3].trim().toLowerCase(), lim: m[4] ? +m[4] : null, harm: true, txt: m[0].trim(), pre: '', rest: body.slice(m.index + m[0].length) }; }
   if ((m = body.match(/^\s*Choose a unit\.\s*If it has more different keywords than it has Experience tokens on it, give an Experience token to it and deal (\d+) damage to it\.?/i))) return { k: 'kwxp', n: +m[1], txt: m[0].trim(), pre: '', rest: body.slice(m.index + m[0].length) };
   const RX = (mm, o) => ({ txt: mm[0].trim(), pre: '', rest: body.slice(mm.index + mm[0].length), ...o });
   if ((m = body.match(/^\s*Deal (\d+) damage to the defending unit\. If this unit is upgraded, deal (\d+) damage to the defending unit instead\.?/i))) return RX(m, { k: 'dmgdef', n: +m[1], n2: +m[2], ifup: true });
@@ -1781,6 +1806,7 @@ function captureTargets(e, sid, src, ctx) {
   return allCards().filter(o => ['ground', 'space'].includes(o.x.z) && o.iid !== captor && !picked.includes(o.iid)).filter(o => {
     const c = ctrlOf(o), d = def(o.x), st = stats(o.iid);
     if (w.includes('enemy') && c === sid) return false; if (w.includes('friendly') && c !== sid) return false;
+    if (/\bnon-unique\b/.test(w) && d.u && !o.x.tok) return false; if (/(^|\s)unique\b/.test(w) && !(d.u && !o.x.tok)) return false;
     if (w.includes('non-leader') && BY[o.x.c]?.t === 'Leader') return false;
     if (w.includes('non-vehicle') && (d.tr || []).includes('Vehicle')) return false;
     if (w.includes('ground') && o.x.z !== 'ground') return false; if (w.includes('space') && o.x.z !== 'space') return false;
@@ -2087,6 +2113,7 @@ function aiResolveTrig(tr) {
   if (e.k === 'pickbase') return applyPickBase(sid, e, aiBase(sid, e), tr.n, tr.src);
   if (e.k === 'pickseat' && e.e?.k === 'oppdo') return applyOppDo(e.actor, e.e, oppHelpPick(e.actor), tr.n, tr.src);
   if (e.k === 'topplay2') return aiTopPlay(sid, e, tr.n, tr.src);
+  if (e.k === 'upg' || e.k === 'upgall') { const hc = u => { const h = inst(inst(u)?.at); return h ? (h.z === 'base' ? inst(u).at.split('-')[0] : ctrlOf({ sid: inst(u).at.split('-')[0], x: h })) : null; }; const ts = fxTargets(e, sid, tr.src).filter(t => e.k === 'upg' ? hc(t) !== sid : ctrlOf({ sid: t.split('-')[0], x: inst(t) }) !== sid).sort((a, b) => (e.k === 'upg' ? (def(inst(b)).c || 0) - (def(inst(a)).c || 0) : unitVal(b) - unitVal(a))); if (!ts.length) { log(`↳ ${tr.n} (${tr.lab}): no enemy upgrade to ${e.how}`); return; } return applyFx2(sid, e, ts[0], tr.n, tr.src); }
   if (e.k === 'kwxp') { const ts = fxTargets(e, sid, tr.src).filter(t => ctrlOf({ sid: t.split('-')[0], x: inst(t) }) === sid && (inst(t).sh || stats(t).rem + 1 > e.n)).sort((a, b) => unitVal(b) - unitVal(a)); if (!ts.length) { log(`↳ ${tr.n} (${tr.lab}): no friendly unit with more keywords than Experience`); return; } return applyFx2(sid, e, ts[0], tr.n, tr.src); }
   if (e.k === 'pickseat') return applyPickFx(e.actor, { ...e.e, seat: rivalOf(e.actor) }, tr.n, tr.src);
   if (['search', 'disclose', 'discard', 'oppdisc', 'lookdisc', 'mill'].includes(e.k)) return applyFx2(sid, e, null, tr.n, tr.src);
@@ -2452,14 +2479,14 @@ function cardDetailHTML(c, x) {
   const pics = fs ? `<div class="pics">${c.front && bs ? imgTag(bs) + imgTag(fs) : imgTag(fs) + (bs ? imgTag(bs) : '')}</div>` : '';
   const tokOn = x ? [['shield', x.sh], ['exp', x.xp], ['weak', x.wk]].filter(([, n]) => n > 0) : [];
   const tokRow = tokOn.length && ART() && ARTMAP ? `<div class="tokon"><div class="muted">Tokens on this unit</div><div class="row">${tokOn.map(([k, n]) => `<span class="tokmini" title="${esc(TOKEN_OTHER[k].n)}">${artSrc(TOKEN_OTHER[k]) ? imgTag(artSrc(TOKEN_OTHER[k])) : ''}<b>${esc(TOKEN_OTHER[k].n)} ×${esc(n)}</b><small>${esc(TOKEN_OTHER[k].tx)}</small></span>`).join('')}</div></div>` : '';
-  let h = pics + `<div><h3>${esc(c.n)}</h3>${c.s ? `<div class="muted">${esc(c.s)}</div>` : ''}<div class="row" style="margin-top:4px">${(c.as || []).map(a => `<span class="asp" style="background:${ASP[a]};color:${a === 'Heroism' ? '#2a1d12' : '#fff'}">${esc(a)}</span>`).join(' ')} <span class="pill">${esc(c.t)}</span>${c.set ? `<span class="pill">${esc(c.set)} ${esc(c.num)}</span>` : ''}${c.ar ? `<span class="pill">${esc(c.ar.join('/'))}</span>` : ''}</div></div>`;
+  let h = pics + `<div><h3>${c.u ? '<span class="uq">⟡</span> ' : ''}${esc(c.n)}</h3>${c.s ? `<div class="muted">${esc(c.s)}</div>` : ''}<div class="row" style="margin-top:4px">${(c.as || []).map(a => `<span class="asp" style="background:${ASP[a]};color:${a === 'Heroism' ? '#2a1d12' : '#fff'}">${esc(a)}</span>`).join(' ')} <span class="pill">${esc(c.t)}</span>${c.set ? `<span class="pill">${esc(c.set)} ${esc(c.num)}</span>` : ''}${c.ar ? `<span class="pill">${esc(c.ar.join('/'))}</span>` : ''}</div></div>`;
   const st = []; if (c.c != null && c.t !== 'Base') st.push(`Cost ${esc(c.c)}`); if (!['Event', 'Upgrade', 'Base'].includes(c.t) && c.p != null) st.push(`${esc(c.p)} power`); if (c.h != null && c.t !== 'Upgrade' && c.t !== 'Event') st.push(`${esc(c.h)} HP`);
   if (c.t === 'Upgrade' && BONUS[c.id]) st.push(`+${BONUS[c.id][0]}/+${BONUS[c.id][1]}`);
   if (st.length) h += `<div><b>${st.join(' · ')}</b></div>`;
   if (c.tr) h += `<div class="muted">${esc(c.tr.join(' · '))}</div>`;
-  if (c.tx) h += `<div class="tx">${icons(c.tx)}</div>`; if (c.ax) h += `<div class="tx muted">${icons(c.ax)}</div>`;
-  if (leader && f.b && !c.front) h += `<div class="tx"><b>Unit side (deploy ${esc(f.b.c)}, ${esc(f.b.p)}/${esc(f.b.h)}):</b> ${icons(f.b.tx)}</div>`;
-  if (c.front) h += `<div class="tx muted"><b>Leader side:</b> ${icons(f.tx)}</div>`;
+  if (c.tx) h += `<div class="tx">${icons(c.txd || c.tx)}</div>`; if (c.ax) h += `<div class="tx muted">${icons(c.ax)}</div>`;
+  if (leader && f.b && !c.front) h += `<div class="tx"><b>Unit side (deploy ${esc(f.b.c)}, ${esc(f.b.p)}/${esc(f.b.h)}):</b> ${icons(f.b.txd || f.b.tx)}</div>`;
+  if (c.front) h += `<div class="tx muted"><b>Leader side:</b> ${icons(f.txd || f.tx)}</div>`;
   return h + tokRow;
 }
 function viewRules() {

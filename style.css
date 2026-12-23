@@ -338,3 +338,5 @@ body.calm .cd{transition:none}
 .tokmini .spr{background-repeat:no-repeat;width:44px;height:61px;flex:none;border-radius:4px;display:block}
 .tokmini b{display:block;font-size:12px}.tokmini small{display:block;font-size:11px;opacity:.8;line-height:1.25}
 button.danger{border-color:var(--red,#d9534f);color:var(--red,#ff8a80)}button.danger:hover{background:rgba(217,83,79,.15)}
+/* ⟡ unique symbol */
+.uq { color: var(--amber, #e8b44a); font-weight: 700; padding: 0 1px; }
