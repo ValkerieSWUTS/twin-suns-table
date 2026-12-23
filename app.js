@@ -693,7 +693,7 @@ function attachOnlyList(on, sid) { const us = unitsOf(sid); if (on === 'entered'
 function playWatch(sid, kind, iid) { watch((l, s) => l === `when you play a${kind === 'event' || kind === 'upgrade' ? 'n' : ''} ${kind}` || l === 'when you play a card' || (kind === 'unit' && l === 'when you play another unit') || l === `when you play or create a ${kind}`, sid); }
 function deployLeader(iid) {
   const x = inst(iid), c = BY[x.c], sid = iid.split('-')[0]; const ar = String((c.b?.ar?.length ? c.b.ar : c.ar?.length ? c.ar : ['Ground'])[0]).toLowerCase();
-  setCard(iid, { side: 'U', z: ar, ex: false, epic: true, k: nk() }); log(`${seatName(sid)} deploys ${c.n}`); fireFor(iid, 'When Deployed', sid); watch(l => l === 'when you deploy a leader', sid); openPlot(sid);
+  setCard(iid, { side: 'U', z: ar, ex: false, epic: true, k: nk(), ent: phaseKey() }); log(`${seatName(sid)} deploys ${c.n}`); fireFor(iid, 'When Deployed', sid); watch(l => l === 'when you deploy a leader', sid); openPlot(sid);
 }
 const isFortify = d => /(^|\n)Fortify\b/.test(d?.tx || '');
 function attachErr(up, target) { const ud = def(inst(up)), tx = inst(target); if (!tx) return 'No target'; const us = up.split('-')[0];
@@ -774,7 +774,7 @@ function rescue(iid, why) {
 }
 function createToken(sid, kind, n = 1, ex = true, cu) {
   const s = GAME.seats[sid]; let t = s.tok || 0; const cards = {};
-  for (let i = 0; i < n; i++) { const iid = `${sid}-t${(t++).toString(36)}`; const ar = (cu?.ar || TOKENS[kind]?.ar || ['Ground'])[0].toLowerCase(); cards[iid] = { tok: kind, z: ar, ex, k: nk(), d: 0, ...(cu ? { cu } : {}), ...((TOKENS[kind]?.kw || []).includes('Shielded') ? { sh: 1 } : {}) }; }
+  for (let i = 0; i < n; i++) { const iid = `${sid}-t${(t++).toString(36)}`; const ar = (cu?.ar || TOKENS[kind]?.ar || ['Ground'])[0].toLowerCase(); cards[iid] = { tok: kind, z: ar, ex, k: nk(), d: 0, ent: phaseKey(), ...(cu ? { cu } : {}), ...((TOKENS[kind]?.kw || []).includes('Shielded') ? { sh: 1 } : {}) }; }
   sp(sid, { cards, tok: t }); log(`${seatName(sid)} creates ${n} ${cu?.n || TOKENS[kind].n} token${n > 1 ? 's' : ''}`);
 }
 function resolveAttack(a, t, ap, dp, ow) {
@@ -1104,6 +1104,7 @@ function readFx(body) { const e = readFx0(body); const nop = s => !/\S/.test(Str
   return e; }
 function readFx0(body) {
   body = String(body || '').replace(/\u2011/g, '-').replace(/\b((?:friendly |enemy |other |another )*)unit that entered play this phase/gi, '$1entered unit');
+  body = body.replace(/^(\s*)Choose (an? (?:[\w{}-]+ )*?unit)\.\s*It gets ([+\-–]\d+\/[+\-–]\d+) for this phase\./i, '$1Give $2 $3 for this phase.');
   { const x = readExtra(body); if (x) return x; }
   { const ch = readChoose(body); if (ch) return ch; }
   { const pl = readPlayers(body); if (pl) return pl; }
@@ -1280,7 +1281,7 @@ function applyFx2(sid, e, t, srcName, src) {
     case 'decidetgt': { const ctl = ctrlOf({ sid: t.split('-')[0], x: inst(t) }); announce(`${srcName}: ${seatName(sid)} targets ${cname(t)}. ${seatName(ctl)} must decide.`, [t]); fire([{ src, n: srcName, lab: `${seatName(ctl)} decides`, body: `Deal ${e.n} damage to ${cname(t)}, or decline and ${seatName(sid)} draws ${e.m}.`, fx: { k: 'decide2', actor: sid, opp: ctl, src, srcName, tgt: t, opts: [{ label: `Deal ${e.n} damage to ${cname(t)}`, t: 'pickfixed', then: { t: 'dmg', n: e.n } }, { label: `Decline (${seatName(sid)} draws ${e.m})`, t: 'drawactor', n: e.m }] } }], ctl); break; }
     case 'choicedmg': { const ctl = ctrlOf({ sid: t.split('-')[0], x: inst(t) }); fire([{ src, n: srcName, lab: 'Your choice', body: `Deal ${e.n} damage to ${cname(t)}, or decline and ${seatName(sid)} draws ${e.m}.`, fx: { k: 'choicedmg2', t, n: e.n, m: e.m, actor: sid } }], ctl); break; }
     case 'choicedmg2': if (t === 'yes') { damage(e.t, e.n, srcName); log(`${seatName(sid)} chooses to deal ${e.n} damage to ${cname(e.t)}`); kill(e.t); } else { draw(e.actor, e.m); log(`${seatName(sid)} declines, so ${seatName(e.actor)} draws ${e.m}`); } break;
-    case 'attackwith': if (e.sup) giveSupport(t, src); if (isBot(sid) && aiLevel()) { const opts = targets(t).filter(x => !e.noBase || inst(x)?.z !== 'base').map(x => { const sim = simAttack(t, x); sim.ap += e.bonus.p; return { x, sim }; }).sort((a, b) => b.sim.v - a.sim.v); if (opts[0]) { const o = opts[0]; startAttack(t, o.x, { ap: o.sim.ap, dp: o.sim.dp, ow: o.sim.ow || e.bonus.ow, sab: o.sim.sab || e.bonus.sab, rs: kwNum(def(inst(t)), 'Restore') + e.bonus.rs }); } } else { UI.atkBonus = { a: t, ...e.bonus }; UI.mode = { kind: 'attack', iid: t }; toast(`Attack with ${cname(t)}: click what it attacks${e.noBase ? ' (not a base)' : ''}`); } break;
+    case 'attackwith': if (e.sup) giveSupport(t, src); if (isBot(sid) && aiLevel()) { const opts = targets(t).filter(x => !e.noBase || inst(x)?.z !== 'base').map(x => { const sim = simAttack(t, x); sim.ap += e.bonus.p; return { x, sim }; }).sort((a, b) => b.sim.v - a.sim.v); if (opts[0]) { const o = opts[0]; startAttack(t, o.x, { ap: o.sim.ap, dp: o.sim.dp, ow: o.sim.ow || e.bonus.ow, sab: o.sim.sab || e.bonus.sab, rs: kwNum(def(inst(t)), 'Restore') + e.bonus.rs }); } } else { UI.atkBonus = { a: t, ...e.bonus }; UI.mode = { kind: 'attack', iid: t, ...(e.noBase ? { noBase: true } : {}) }; toast(`Attack with ${cname(t)}: click what it attacks${e.noBase ? ' (not a base)' : ''}`); } break;
     case 'capture': for (const v of (Array.isArray(t) ? t : [t])) captureUnit(v, e.captorIid || capCaptor(e, src)); break;
     case 'rescue': rescue(t); if (e.drawAfter) { const who = e.srcCtl || sid; draw(who, e.drawAfter); log(`${srcName}: ${seatName(who)} draws ${e.drawAfter}`); } break;
   }
@@ -1353,7 +1354,10 @@ function aiTopPlay(A, e, srcName, src) { const top = (GAME.seats[A].deck || [])[
   if (best && best.v >= 1.5) { log(`${srcName}: ${seatName(A)} plays the top card of their deck`); best.cost = cost; aiExec(A, best); return; }
   moveTo(top, 'deck'); if (keepVal(A, top) < 1.5) topPlay(A, e, 'discard', srcName, src); else topPlay(A, e, 'leave', srcName, src); }
 // conditions that aren't "If you control …": base damage, discard pile size, hand size, the defending unit …
+function enteredUnits(sid) { const k = phaseKey(); return ctlUnits(sid).filter(u => u.x.ent === k || u.x.pr === GAME.meta.round && GAME.meta.phase === 'action'); }
 function evalCond(sid, c, src) { c = String(c).trim(); let m; const pa = GAME.meta.patk || GAME.meta.lastpa;
+  if ((m = c.match(/^(\d+) or more friendly units entered play this phase(?:\s*\([^)]*\))?$/i))) return enteredUnits(sid).length >= +m[1];
+  if ((m = c.match(/^(another|a) friendly unit entered play this phase(?:\s*\([^)]*\))?$/i))) return enteredUnits(sid).filter(u => m[1].toLowerCase() !== 'another' || u.iid !== src).length >= 1;
   if ((m = c.match(/^a base has (\d+) or more damage on it$/i))) return live().some(o => (inst(baseOf(o))?.d || 0) >= +m[1]);
   if ((m = c.match(/^your base has (\d+) or more damage on it$/i))) return (inst(baseOf(sid))?.d || 0) >= +m[1];
   if ((m = c.match(/^there are (\d+) or more cards in your discard pile$/i))) return zoneList(sid, 'discard').length >= +m[1];
@@ -1992,7 +1996,7 @@ function applyConditions(body, sid, src) {
     if (ok === null) return { body: b, note: `Check by hand: “If you control ${cond}”` };
     if (ok) return { body: (n[1] + n[3]).trim(), note: `You control ${cond}: condition met.` };
     const before = n[1].trim(); return { body: before, note: `You don’t control ${cond}: that part has no effect.`, none: !before }; }
-  { const q = b.match(/^\s*If ((?:[^,(]|\([^)]*\))+?), (.+)$/s); if (q && !/^you control\b/i.test(q[1]) && !/^you do$/i.test(q[1])) { const ok = evalCond(sid, q[1], src); if (ok === true) return { body: q[2].trim(), note: `Condition met: ${q[1]}` }; if (ok === false) { const i = q[2].search(/\.\s+(?=[A-Z])/); const after = i >= 0 ? q[2].slice(i + 1).trim() : ''; return { body: after, note: `Condition not met: ${q[1]}`, none: !after }; } } }
+  { const q = b.match(/^\s*If ((?:[^,(]|\([^)]*\))+?), (.+)$/s); if (q && !/^you control\b/i.test(q[1]) && !/^you do$/i.test(q[1])) { const ok = evalCond(sid, q[1], src); if (ok === true) { let nb = q[2].trim(); if (/entered play this phase/i.test(q[1])) nb = nb.replace(/\b(?:1|one) of them\b/i, 'a friendly unit that entered play this phase'); nb = nb.charAt(0).toUpperCase() + nb.slice(1); return { body: nb, note: `Condition met: ${q[1]}` }; } if (ok === false) { const i = q[2].search(/\.\s+(?=[A-Z])/); const after = i >= 0 ? q[2].slice(i + 1).trim() : ''; return { body: after, note: `Condition not met: ${q[1]}`, none: !after }; } } }
   return { body: b, note };
 }
 // mandatory effects with nothing to choose are applied at once
@@ -2005,7 +2009,8 @@ function fire(list, sid) {
     const pa = GAME.meta.patk; if (/^The defending player/i.test(a.body) && pa && pa.a === a.src) { const tx = inst(pa.t); const dsid = tx ? (tx.z === 'base' ? pa.t.split('-')[0] : ctrlOf({ sid: pa.t.split('-')[0], x: tx })) : null; if (dsid && dsid !== sid) { tr.srcCtl = sid; tr.s = sid = dsid; } }
     if (isBot(tr.s) && aiLevel()) { withSeat(tr.s, () => aiResolveTrig(tr)); continue; }
     if (tr.fx?.k === 'dmgbase' && tr.fx.who === 'seat' && !/\bmay\b/i.test(tr.body)) { applyFx2(tr.s, tr.fx, null, tr.n, tr.src); announce(`${tr.n} (${tr.lab}): ${tr.fx.n} damage to ${seatName(tr.fx.seat)}’s base`, [baseOf(tr.fx.seat)]); continue; }
-    if (!tr.fx && !/^(You may|If )/i.test(tr.body) && !/\bmay\b/i.test(applyConditions(tr.body, tr.s, tr.src).body.split('.')[0])) { const e = trigFx(tr);
+    const cd0 = tr.fx ? null : applyConditions(tr.body, tr.s, tr.src); if (cd0 && /^If /i.test(tr.body) && cd0.none) { announce(`${tr.n} (${tr.lab}): ${cd0.note}`); continue; }
+    if (!tr.fx && !/^You may/i.test(tr.body) && !(/^If /i.test(tr.body) && /^If /i.test(cd0.body)) && !/\bmay\b/i.test(cd0.body.split('.')[0])) { const e = trigFx(tr);
       if (e?.k === 'none') { announce(`${tr.n} (${tr.lab}): ${e.note}`); continue; }
       const whole = e && (AUTO_KINDS.includes(e.k) || (e.each && ['exhaust', 'dmg', 'defeat', 'weak', 'buff', 'shield', 'exp', 'healunit'].includes(e.k))) && e.txt && applyConditions(tr.body, tr.s, tr.src).body.replace(/\(.*?\)/g, '').replace(/\s*Use this ability only once each round\.?/i, '').replace(/[.\s]+$/, '').trim().toLowerCase() === e.txt.replace(/[.\s]+$/, '').trim().toLowerCase();
       if (whole) { applyFx2(tr.s, e, null, tr.n, tr.src); announce(`${tr.n} (${tr.lab}): ${fxLabel(e)}${e.cnote ? ' — ' + e.cnote : ''}`, inst(tr.src) ? [tr.src] : []); continue; }
@@ -2166,15 +2171,15 @@ function aiActionMoves(sid, ready) {
   const out = [], holders = allCards().filter(o => ctrlOf(o) === sid && ['ground', 'space', 'leader', 'base'].includes(o.x.z) && !(o.x.z === 'leader' && o.x.side === 'U'));
   for (const o of holders) for (const a of actionsOf(o.iid)) {
     if (a.manual.length || a.defeatSelf || actionBlock(sid, a) || a.res > ready) continue;
-    const e = readFx(a.body.replace(/^You may /i, '')); if (!e || /^If /i.test(a.body)) continue; if (e.nfn === 'drawn') e.n = drawnThisPhase(sid);
+    let ab = a.body; if (/^If /i.test(ab)) { const cd = applyConditions(ab, sid, a.src); if (cd.none || /^If /i.test(cd.body) || !cd.body) continue; ab = cd.body; } const e = readFx(ab.replace(/^You may /i, '')); if (!e) continue; if (e.nfn === 'drawn') e.n = drawnThisPhase(sid);
     let v = 0; const en = opps(sid).flatMap(q => unitsOf(q)).filter(u => !hiddenNow(u.x));
     if (e.k === 'dmg' && !e.each) { if (!e.n) continue; const ts = fxTargets(e, sid, a.src).filter(t => ctrlOf({ sid: t.split('-')[0], x: inst(t) }) !== sid); if (!ts.length) continue; v = Math.max(...ts.map(t => (inst(t).sh ? 1 : e.n >= stats(t).rem ? unitVal(t) + 2 : e.n * 0.5))); }
     else if (e.k === 'choicedmg') { if (!en.length) continue; v = 1.6 + e.n * 0.3; }
     else if (e.k === 'dmgbase') v = e.n * (e.who === 'each enemy' || e.who === 'each' ? opps(sid).length : 1);
     else if (e.k === 'draw') v = e.n * 1.8;
     else if (e.k === 'heal') { const d = inst(baseOf(sid))?.d || 0; v = Math.min(d, e.n) * 0.7; }
-    else if (['shield', 'exp'].includes(e.k)) { if (!unitsOf(sid).length) continue; v = e.k === 'shield' ? 2 : 1.4 * e.n; }
-    else if (e.k === 'attackwith') { let best = 0; for (const u of attackWithTargets(e, sid, a.src)) for (const t of targets(u)) best = Math.max(best, simAttack(u, t).v + e.bonus.p * 0.5); v = best * 1.05; }
+    else if (['shield', 'exp'].includes(e.k)) { if (!unitsOf(sid).length || (e.w && !fxTargets(e, sid, a.src).length)) continue; v = e.k === 'shield' ? 2 : 1.4 * e.n; }
+    else if (e.k === 'attackwith') { let best = 0; for (const u of attackWithTargets(e, sid, a.src)) for (const t of targets(u).filter(t => !e.noBase || inst(t)?.z !== 'base')) best = Math.max(best, simAttack(u, t).v + e.bonus.p * 0.5); v = best * 1.05; }
     else continue;
     if (a.exhaust && inPlayUnit(a.src)) v -= stats(a.src).p * 0.6 + 0.5; v -= a.res * 0.7 + (a.force ? 1.5 : 0);
     if (v > 0.5) out.push({ kind: 'action', h: a.holder, n: a.idx, iid: a.src, v });
@@ -2529,7 +2534,7 @@ function logLine(x, i) {
   if (k?.[1] === '📣') msg = msg.replace(/^📣\s*/, '');
   return `<div class="${cls}">${tm}${k ? `<span class="lk lk-${k[3]}"><span aria-hidden="true">${k[1]}</span> ${k[2]}:</span> ` : ''}${who}${esc(msg)}</div>`;
 }
-function modeHTML() { return `${UI.mode ? `<div class="center modebar"><b>${UI.mode.kind === 'attack' ? 'Attack: click the unit or base to attack' : UI.mode.kind === 'attach' ? 'Attach: click a unit or base' : UI.mode.kind === 'capture' ? 'Capture: click the unit that captures it' : ['pilot', 'ldpilot'].includes(UI.mode.kind) ? 'Piloting: click a friendly vehicle without a pilot' : UI.mode.kind === 'trigmove' ? 'Move an upgrade: drag a glowing upgrade onto a green unit' : UI.mode.kind === 'trig' ? (UI.mode.captor ? 'Click the glowing unit(s) to capture' : 'Choose a target: click a glowing card or base') : ''}</b><button data-act="cancelmode">Cancel</button></div>` : ''}`; }
+function modeHTML() { return `${UI.mode ? `<div class="center modebar"><b>${UI.mode.kind === 'attack' ? (UI.mode.noBase ? 'Attack: click an enemy unit to attack (bases can’t be attacked)' : 'Attack: click the unit or base to attack') : UI.mode.kind === 'attach' ? 'Attach: click a unit or base' : UI.mode.kind === 'capture' ? 'Capture: click the unit that captures it' : ['pilot', 'ldpilot'].includes(UI.mode.kind) ? 'Piloting: click a friendly vehicle without a pilot' : UI.mode.kind === 'trigmove' ? 'Move an upgrade: drag a glowing upgrade onto a green unit' : UI.mode.kind === 'trig' ? (UI.mode.captor ? 'Click the glowing unit(s) to capture' : 'Choose a target: click a glowing card or base') : ''}</b><button data-act="cancelmode">Cancel</button></div>` : ''}`; }
 function bannersHTML() { return `<div class="banners">${modeHTML()}${annHTML()}${trigHTML()}</div>`; }
 function detPopHTML() { if (!UI.sel || UI.mode || !inst(UI.sel)) return ''; return `<div class="detpop" data-act="detclose"><div class="detbox" data-act="noop" role="dialog" aria-label="Card details"><button class="sm detx" data-act="detclose" aria-label="Close">✕ Close</button>${detailHTML()}</div></div>`; }
 function logHTML() {
@@ -2709,7 +2714,7 @@ function decorate() {
   document.querySelectorAll(GLOWS.map(g => '.' + g).join(',')).forEach(el => el.classList.remove(...GLOWS));
   const add = (iid, c) => { if (iid) document.querySelectorAll(`[data-i="${CSS.escape(iid)}"]`).forEach(el => el.classList.add(c)); };
   const md = UI.mode; let arrow = null; const now = Date.now();
-  if (md?.kind === 'attack' && inst(md.iid)) { add(md.iid, 'glow-src'); targets(md.iid).forEach(t => add(t, 'glow-ok')); arrow = { a: md.iid, mouse: true }; }
+  if (md?.kind === 'attack' && inst(md.iid)) { add(md.iid, 'glow-src'); targets(md.iid).filter(t => !md.noBase || inst(t)?.z !== 'base').forEach(t => add(t, 'glow-ok')); arrow = { a: md.iid, mouse: true }; }
   if (md?.kind === 'trig') { const tr = pendingTrigs().find(x => x.id === md.id); if (tr) { const fe = trigFx(tr); (md.opt != null ? decidePickTargets(fe.opts[md.opt], tr.s) : fxTargets(fe, tr.s, tr.src, md)).forEach(t => add(t, 'glow-trig')); add(tr.src, 'glow-src'); if (md.captor) add(md.captor, 'glow-src'); (md.picked || []).forEach(t => add(t, 'glow-tgt')); } }
   if (md?.kind === 'trigmove') { const tr = pendingTrigs().find(x => x.id === md.id); if (tr) { const e = trigFx(tr); add(tr.src, 'glow-src'); if (md.pick) { add(md.pick, 'glow-tgt'); moveDests(e, tr.s, md.pick, tr.src).forEach(t => add(t, 'glow-ok')); } else moveSources(e, tr.s, tr.src).forEach(t => add(t, 'glow-trig')); } }
   if (DRAG && UI.dragDests) UI.dragDests.forEach(t => add(t, 'glow-ok'));
@@ -2756,6 +2761,7 @@ function clickCard(iid, el) {
   { const m = GAME.meta, sid = iid.split('-')[0]; if (!UI.mode && m.phase === 'setup' && x.z === 'hand' && sid === GAME.view && mine(sid) && GAME.seats[sid]?.setup === 1) { const need = Math.max(0, 2 - resCount(sid).all); UI.rsel = (UI.rsel || []).filter(i => inst(i)?.z === 'hand'); if (UI.rsel.includes(iid)) UI.rsel = UI.rsel.filter(i => i !== iid); else if (need) { UI.rsel.push(iid); if (UI.rsel.length > need) UI.rsel.shift(); } else return toast('You already have 2 resources'); return schedule(); } }
   if (UI.mode) {
     const md = UI.mode;
+    if (md.kind === 'attack' && md.noBase && x.z === 'base') { toast('This attack can’t target a base: pick an enemy unit'); return; }
     if (md.kind === 'attack' && iid !== md.iid && (['ground', 'space', 'base'].includes(x.z))) { UI.mode = null; attackModal(md.iid, iid); return; }
     if (md.kind === 'attach' && md.only && !md.only.includes(iid)) { toast('Pick one of the glowing units'); return; }
     if (md.kind === 'attach' && ['ground', 'space', 'base'].includes(x.z) && iid !== md.iid && attachErr(md.iid, iid)) { toast(attachErr(md.iid, iid)); return; }
