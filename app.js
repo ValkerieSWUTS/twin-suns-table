@@ -456,7 +456,7 @@ function condKw(x, d) {
     if (['ground', 'space'].includes(x.z)) { const me = { iid, sid: iid.split('-')[0], x };
       for (const o of allCards()) { if (ctrlOf(o) !== sid) continue; let txt = '';
         if (['ground', 'space'].includes(o.x.z)) txt = def(o.x).tx || ''; else if (o.x.z === 'leader' && o.x.side !== 'U') txt = def(o.x).tx || ''; else if (o.x.z === 'base') txt = (def(o.x).tx || '') + '\n' + baseGained(o.iid); else if (o.x.z === 'up' && o.x.at === iid && o.x.ykw) txt = `Attached unit gains ${o.x.ykw}.`; else continue;
-        for (const raw of txt.replace(/[“"][^”"]*[”"]/g, '').split('\n')) for (const sen of raw.replace(/\([^)]*\)/g, '').split(/(?<=\.)\s+/)) { let t = sen.trim(); if (!t || /for this (phase|attack)|:/i.test(t)) continue; let m, cond = null;
+        for (const raw of txt.replace(/[“"][^”"]*[”"]/g, '').split('\n')) for (const sen of raw.replace(/\([^)]*\)/g, '').replace(/(\w)\{/g, '$1 {').replace(/\}(?=\w)/g, '} ').split(/(?<=\.)\s+/)) { let t = sen.trim(); if (!t || /for this (phase|attack)|:/i.test(t)) continue; let m, cond = null;
           if ((m = t.match(/^While (.+?), (.+)$/i))) { cond = m[1]; t = m[2]; }
           m = t.match(/^(?:Each |Other )?(other )?friendly (.*?)units?( with the most power among friendly units| with Sentinel)? gains? (.+?)\.?$/i); if (!m) continue;
           const kws = KWLIST(m[4]); if (!kws.length) continue; const other = !!m[1] || /^Other/i.test(t);
@@ -1035,7 +1035,7 @@ function withBullets(t, m) { let b = m[3].trim(); if (/:\s*$/.test(b)) { const a
 function abilitiesOf(text) {
   const out = []; const t = String(text || '');
   const re = /(^|\n|“|")\s*((?:[A-Z][A-Za-z0-9 '’{}\-]+?)(?:\/[A-Z][A-Za-z0-9 '’{}\-]+?)*):\s*([^\n”"]+)/g; let m;
-  while ((m = re.exec(t))) { const labs = m[2].split('/').map(s => s.trim()); if (labs.every(l => TIMINGS.some(T => T.toLowerCase() === l.toLowerCase()) || /^When |^On /.test(l))) out.push({ labs, body: withBullets(t, m), gained: m[1] === '“' || m[1] === '"' }); }
+  while ((m = re.exec(t))) { const labs = m[2].split('/').map(s => s.trim()); if (labs.every(l => TIMINGS.some(T => T.toLowerCase() === l.toLowerCase()) || /^When |^On /.test(l))) out.push({ labs, body: withBullets(t, m), gained: m[1] === '“' || m[1] === '"' }); else re.lastIndex = m.index + m[0].indexOf(':') + 1; }
   return out;
 }
 const labIs = (labs, t) => labs.some(l => l.toLowerCase() === t.toLowerCase());
@@ -1159,9 +1159,10 @@ function readFx0(body) {
   }
   return null;
 }
-const needsTarget = e => e && ['gainkw', 'powdmg', 'arenamove', 'arenapow', 'weak', 'attackwith', 'decidetgt', 'capture', 'rescue', 'dmg', 'defeatn', 'defeat', 'healunit', 'shield', 'exp', 'exhaust', 'ready', 'buff', 'bounce'].includes(e.k) && !e.each || !!(e && e.ref && e.refT);
+const needsTarget = e => e && ['kwxp', 'gainkw', 'powdmg', 'arenamove', 'arenapow', 'weak', 'attackwith', 'decidetgt', 'capture', 'rescue', 'dmg', 'defeatn', 'defeat', 'healunit', 'shield', 'exp', 'exhaust', 'ready', 'buff', 'bounce'].includes(e.k) && !e.each || !!(e && e.ref && e.refT);
 function fxTargets(e, sid, src, ctx) {
   if (!e) return [];
+  if (e.k === 'kwxp') return allCards().filter(o => ['ground', 'space'].includes(o.x.z) && kwCount(o.iid) > (o.x.xp || 0)).map(o => o.iid);
   if (/\bdefub\b/.test(e.w || '')) { const P = GAME.meta.patk; const tx = P && inst(P.t); const out = tx && ['ground', 'space'].includes(tx.z) ? [P.t] : []; return [...out, ...live().map(o => baseOf(o)).filter(Boolean)]; }
   if (e.k === 'capture') return captureTargets(e, sid, src, ctx || {}).filter(i => !immune(i, 'capture', sid));
   if (e.k === 'attackwith') return attackWithTargets(e, sid, src);
@@ -1206,6 +1207,7 @@ function fxTargets(e, sid, src, ctx) {
   }).map(o => o.iid));
 }
 function fxLabel(e) {
+  if (e.k === 'kwxp') return `Experience + ${e.n} damage (unit with more keywords than Experience)`;
   if (e.k === 'dmgdef') return `${e.n} damage to the defending unit`; if (e.k === 'exhdef') return `Exhaust the defending unit${e.n ? ` and deal ${e.n} damage to it` : ''}`; if (e.k === 'defups') return 'Defeat the defender’s upgrades'; if (e.k === 'atkmod') return 'Change this attack’s combat numbers';
   if (e.k === 'oppdo') return e.ctl ? 'An opponent takes control of it' : `An opponent: ${e.sub}`; if (e.k === 'paycost') return `Pay ${e.n}`; if (e.k === 'kwself') return `Gain ${e.kws} this phase`; if (e.k === 'xpshself') return 'Experience + Shield on this unit'; if (e.k === 'peropp') return `Exhaust a ${e.what} of each opponent`; if (e.k === 'topplay') return 'Look at your top card';
   if (e.k === 'players') return `Choose ${e.n === 'any' ? 'any number of' : e.n} player${e.n === 1 ? '' : 's'}: ${plLabel(e.cl)}`; if (e.k === 'eachpl') return `${e.who === 'opps' ? 'Each opponent' : 'Each player'}: ${plLabel(e.cl)}`; if (e.k === 'pickbase') return 'Choose a base';
@@ -1224,12 +1226,15 @@ function fxLabel(e) {
   return L[e.k] || e.k;
 }
 // apply an effect; t = chosen target (unit iid or base iid) when the effect needs one
+function kwCount(iid) { const x = inst(iid); return x ? kwOf(def(x)).length : 0; }
 function applyFx2(sid, e, t, srcName, src) {
   const kill = iid => later(() => { const x = inst(iid); if (x && ['ground', 'space'].includes(x.z) && stats(iid).rem <= 0) defeat(iid); });
   const each = e.each ? fxTargets(e, sid, src) : [t];
   if (e.ref && !t) t = e.refT;
   const tz = t && !Array.isArray(t) && inst(t) ? inst(t).z : null;
   switch (e.k) {
+    case 'kwxp': { if (!t || !inst(t)) break; const k = kwCount(t), xp = inst(t).xp || 0; if (k <= xp) { log(`${srcName}: ${cname(t)} has ${k} keyword${k === 1 ? '' : 's'} and ${xp} Experience, so nothing happens`); break; }
+      setCard(t, { xp: xp + 1 }); log(`${srcName}: ${cname(t)} (${k} keyword${k === 1 ? '' : 's'}: ${kwOf(def(inst(t))).join(', ')}) gets an Experience token`); damage(t, e.n, srcName, { by: sid, ability: true }); log(`${srcName}: then ${e.n} damage to ${cname(t)}`); kill(t); break; }
     case 'dmgdef': case 'exhdef': case 'defups': { const P = GAME.meta.patk; const d = P && inst(P.t); if (!d || !['ground', 'space'].includes(d.z)) { log(`${srcName}: the defender isn’t a unit, so nothing happens`); break; }
       if (e.k === 'exhdef') { setCard(P.t, { ex: true }); log(`${srcName}: exhausts ${cname(P.t)}`); if (!e.n) break; }
       if (e.k === 'defups') { const ups = attachedTo(P.t); for (const u of ups) defeat(u.iid); log(`${srcName}: defeats ${ups.length} upgrade${ups.length === 1 ? '' : 's'} on ${cname(P.t)}`); break; }
@@ -1328,6 +1333,7 @@ function chainNext(sid, e, t, srcName, src, tz) {
 
 // ---------- more effect shapes (found in bot test games) ----------
 function readExtra(body) { let m;
+  if ((m = body.match(/^\s*Choose a unit\.\s*If it has more different keywords than it has Experience tokens on it, give an Experience token to it and deal (\d+) damage to it\.?/i))) return { k: 'kwxp', n: +m[1], txt: m[0].trim(), pre: '', rest: body.slice(m.index + m[0].length) };
   const RX = (mm, o) => ({ txt: mm[0].trim(), pre: '', rest: body.slice(mm.index + mm[0].length), ...o });
   if ((m = body.match(/^\s*Deal (\d+) damage to the defending unit\. If this unit is upgraded, deal (\d+) damage to the defending unit instead\.?/i))) return RX(m, { k: 'dmgdef', n: +m[1], n2: +m[2], ifup: true });
   if ((m = body.match(/^\s*Deal (\d+) damage to the (?:defending unit|defender)( or (?:to )?a base)?\.?/i))) return m[2] ? RX(m, { k: 'dmg', n: +m[1], w: 'defub', harm: true }) : RX(m, { k: 'dmgdef', n: +m[1] });
@@ -1669,7 +1675,7 @@ const AURA_CACHE = new Map(); let AURA_DEPTH = 0;
 const sgn = v => +String(v).replace('–', '-');
 function parseAuras(tx) {
   if (AURA_CACHE.has(tx)) return AURA_CACHE.get(tx); const out = [];
-  const clean = String(tx || '').replace(/[“"][^”"]*[”"]/g, '""').replace(/\([^)]*\)/g, '');
+  const clean = String(tx || '').replace(/[“"][^”"]*[”"]/g, '""').replace(/\([^)]*\)/g, '').replace(/(\w)\{/g, '$1 {').replace(/\}(?=\w)/g, '} ');
   for (const line of clean.split('\n')) { if (/^[^.]*?(?:\]|[A-Za-z])\s*:/.test(line) || /—/.test(line)) continue;
     for (const sen of line.split(/(?<=\.)\s+/)) { const t = sen.trim().replace(/\.$/, ''); if (/for this (phase|attack)|while (attacking|defending)|while a |while another|while this unit is (attacking|defending)|is being attacked/i.test(t)) continue; let m;
       if ((m = t.match(/^(?:(?:Each|Other) |(?=Friendly |Enemy ))(other )?((?:friendly |enemy )?)(.*?)units?( you control)?(?: (that costs (\d+) or less|with Sentinel|with (\d+) or more different keywords|that has 1 or more keywords))? gets? ([+\-–]\d+)\/([+\-–]\d+)(?: and gains.*)?$/i)) && !/\bwhile\b/i.test(t)) {
@@ -1679,10 +1685,10 @@ function parseAuras(tx) {
     } }
   AURA_CACHE.set(tx, out); return out;
 }
-function unitHas(o, w) { const d = def(o.x); const toks = w.replace(/\}/g, '} ').split(/\s+/).filter(Boolean);
+function unitHas(o, w) { const d = def(o.x); const toks = w.replace(/\}/g, '} ').replace(/\bfirst order\b/gi, 'first_order').split(/\s+/).filter(Boolean);
   for (const t of toks) { const neg = t.startsWith('non-'), b = neg ? t.slice(4) : t; let has;
     if (b === 'leader') has = BY[o.x.c]?.t === 'Leader'; else if (b === 'damaged') has = (o.x.d || 0) > 0; else if (b === 'upgraded') has = attachedTo(o.iid).length > 0; else if (b === 'token') has = !!o.x.tok;
-    else if (b === 'ground' || b === 'space') has = o.x.z === b; else if (b === 'unique') has = !!d.u; else if (/^\{\w+\}$/.test(b)) has = (d.as || []).includes(ASPI[b.slice(1, -1)]); else has = (d.tr || []).some(x => x.toLowerCase() === b);
+    else if (b === 'ground' || b === 'space') has = o.x.z === b; else if (b === 'unique') has = !!d.u; else if (/^\{\w+\}$/.test(b)) has = (d.as || []).includes(ASPI[b.slice(1, -1)]); else has = (d.tr || []).some(x => x.toLowerCase().replace(/ /g, '_') === b);
     if (neg ? has : !has) return false; }
   return true; }
 function defeatedThisPhase() { const d = GAME.meta.dph; return d && d.k === phaseKey() ? (d.l || []) : []; }
@@ -2081,6 +2087,7 @@ function aiResolveTrig(tr) {
   if (e.k === 'pickbase') return applyPickBase(sid, e, aiBase(sid, e), tr.n, tr.src);
   if (e.k === 'pickseat' && e.e?.k === 'oppdo') return applyOppDo(e.actor, e.e, oppHelpPick(e.actor), tr.n, tr.src);
   if (e.k === 'topplay2') return aiTopPlay(sid, e, tr.n, tr.src);
+  if (e.k === 'kwxp') { const ts = fxTargets(e, sid, tr.src).filter(t => ctrlOf({ sid: t.split('-')[0], x: inst(t) }) === sid && (inst(t).sh || stats(t).rem + 1 > e.n)).sort((a, b) => unitVal(b) - unitVal(a)); if (!ts.length) { log(`↳ ${tr.n} (${tr.lab}): no friendly unit with more keywords than Experience`); return; } return applyFx2(sid, e, ts[0], tr.n, tr.src); }
   if (e.k === 'pickseat') return applyPickFx(e.actor, { ...e.e, seat: rivalOf(e.actor) }, tr.n, tr.src);
   if (['search', 'disclose', 'discard', 'oppdisc', 'lookdisc', 'mill'].includes(e.k)) return applyFx2(sid, e, null, tr.n, tr.src);
   if (e.k === 'decide') return applyFx2(sid, e, null, tr.n, tr.src);
@@ -2214,6 +2221,7 @@ function aiActionMoves(sid, ready) {
     else if (e.k === 'draw') v = e.n * 1.8;
     else if (e.k === 'heal') { const d = inst(baseOf(sid))?.d || 0; v = Math.min(d, e.n) * 0.7; }
     else if (['shield', 'exp'].includes(e.k)) { if (!unitsOf(sid).length || (e.w && !fxTargets(e, sid, a.src).length)) continue; v = e.k === 'shield' ? 2 : 1.4 * e.n; }
+    else if (e.k === 'kwxp') { const ts = fxTargets(e, sid, a.src).filter(t => ctrlOf({ sid: t.split('-')[0], x: inst(t) }) === sid && (inst(t).sh || stats(t).rem + 1 > e.n)); if (!ts.length) continue; v = 1.6 + (ts.some(t => inst(t).sh) ? 0.6 : 0); }
     else if (e.k === 'attackwith') { let best = 0; for (const u of attackWithTargets(e, sid, a.src)) for (const t of targets(u).filter(t => !e.noBase || inst(t)?.z !== 'base')) best = Math.max(best, simAttack(u, t).v + e.bonus.p * 0.5); v = best * 1.05; }
     else continue;
     if (a.exhaust && inPlayUnit(a.src)) v -= stats(a.src).p * 0.6 + 0.5; v -= a.res * 0.7 + (a.force ? 1.5 : 0);
