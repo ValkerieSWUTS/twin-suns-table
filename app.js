@@ -586,6 +586,8 @@ function dealOpening(sid) {
   sp(sid, { deck, cards, setup: 1 });
 }
 function mulligan(sid) {
+  if (GAME.seats[sid]?.mull) { toast('You can only mulligan once'); return; }
+  if (GAME.meta.phase === 'setup' && resCount(sid).all > 0) { toast('You can’t mulligan after resourcing. Mulligan first, then resource from the new hand.'); return; }
   const s = GAME.seats[sid]; const hand = zoneList(sid, 'hand'); const deck = shuffle([...(s.deck || []), ...hand]); const nh = deck.splice(0, 6);
   const cards = {}; for (const i of hand) cards[i] = { z: 'deck' }; for (const i of nh) cards[i] = { z: 'hand', k: nk() };
   sp(sid, { deck, cards, mull: true }); log(`${seatName(sid)} mulligans`);
@@ -2318,7 +2320,7 @@ function centerHTML() {
   let ctl = '';
   if (m.phase === 'setup' && s && mine(v)) {
     if (s.setup === 1) { const r = resCount(v).all, need = Math.max(0, 2 - r); UI.rsel = (UI.rsel || []).filter(i => inst(i)?.z === 'hand' && i.startsWith(v + '-')).slice(0, need); const k = UI.rsel.length;
-      ctl = `<div><b>Setup:</b> ${s.mull ? '' : '<button data-act="mull">Mulligan (once)</button>'} ${need ? `Click up to ${need} card${need > 1 ? 's' : ''} in your hand to pick ${need > 1 ? 'them' : 'it'}, then press Resource.` : 'You have 2 resources.'} <b>${r}/2</b></div>${need ? `<button class="pri" data-act="rselgo" ${k ? '' : 'disabled'}>Resource ${k ? k + ' selected card' + (k > 1 ? 's' : '') : 'selected cards'}</button>` : '<button class="pri" data-act="setupdone">I’m ready</button>'}`; }
+      ctl = `<div><b>Setup:</b> ${s.mull ? '<span class="muted">Mulligan taken.</span>' : r > 0 ? '' : '<button data-act="mull">Mulligan (once)</button> <span class="muted">Decide first: you can’t mulligan after resourcing.</span>'} ${need ? `Click up to ${need} card${need > 1 ? 's' : ''} in your hand to pick ${need > 1 ? 'them' : 'it'}, then press Resource.` : 'You have 2 resources.'} <b>${r}/2</b></div>${need ? `<button class="pri" data-act="rselgo" ${k ? '' : 'disabled'}>Resource ${k ? k + ' selected card' + (k > 1 ? 's' : '') : 'selected cards'}</button>` : '<button class="pri" data-act="setupdone">I’m ready</button>'}`; }
     else ctl = '<span class="muted">Waiting for everyone to finish setup…</span>';
   } else if (m.phase === 'action') {
     const left = countersLeft();
