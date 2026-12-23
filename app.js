@@ -2284,7 +2284,7 @@ function viewSolo() {
 }
 function viewDecks() {
   const d = UI.deck && Decks.get(UI.deck);
-  const list = Decks.all().map(x => { const v = validate(x); return `<div class="g"><div><b>${esc(x.name)}</b> ${x.sample ? '<span class="pill">sample</span>' : ''}<br><span class="muted">${(x.leaders || []).map(i => esc(BY[i]?.n || '?')).join(' + ')} · ${v.n} cards · ${v.e.length ? '<span class="err">not legal</span>' : '<span class="ok">Twin Suns legal</span>'}</span></div><button data-act="edeck" data-d="${esc(x.id)}">Open</button></div>`; }).join('');
+  const list = Decks.all().map(x => { const v = validate(x); return `<div class="g"><div><b>${esc(x.name)}</b> ${x.precon ? '<span class="pill">Twin Suns precon</span>' : x.sample ? '<span class="pill">sample</span>' : ''}<br><span class="muted">${(x.leaders || []).map(i => esc(BY[i]?.n || '?')).join(' + ')} · ${v.n} cards · ${v.e.length ? '<span class="err">not legal</span>' : '<span class="ok">Twin Suns legal</span>'}</span></div><div class="row" style="flex-wrap:nowrap"><button data-act="edeck" data-d="${esc(x.id)}">Open</button>${x.sample ? '' : `<button class="danger" data-act="ldel" data-d="${esc(x.id)}" title="Delete this deck">Delete</button>`}</div></div>`; }).join('');
   return `<div class="page"><div class="grid2"><div class="card"><h2>My Decks</h2><div class="lob" style="margin-top:10px">${list}</div>
   <h3 style="margin-top:16px">Import a deck</h3><p class="muted">Paste SWUDB JSON, or a text list with lines like <code>1 | Darth Vader | Commanding the First Legion</code> or <code>SOR 010</code>, under Leaders, Base and Deck headings.</p>
   <textarea id="imp" placeholder="Paste a deck here"></textarea><div class="row"><input id="impname" placeholder="Deck name"><button class="pri" data-act="import">Import</button><button data-act="newdeck">Start empty deck</button></div><div id="impmsg"></div></div>
@@ -2843,6 +2843,7 @@ async function handle(a, el, e) {
     case 'm-resolve': { const ap = +$('#ap').value || 0, dp = +($('#dp')?.value || 0), ow = !!$('#ow')?.checked, rs = +($('#rs')?.value || 0), sab = !!$('#sab')?.checked; UI.atk = null; UI.atkBonus = null; act(() => humanAttack(el.dataset.a, el.dataset.t, ap, dp, ow, rs, sab)); UI.sel = null; return mclose(); }
     // decks
     case 'edeck': UI.deck = el.dataset.d; UI.dq = ''; return render();
+    case 'ldel': { const d = Decks.get(el.dataset.d); if (!d || d.sample) { toast('Built-in decks can’t be deleted'); return; } if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Click again to delete'; setTimeout(() => { if (el.isConnected) { el.dataset.sure = ''; el.textContent = 'Delete'; } }, 4000); return; } await Decks.del(d.id); if (UI.deck === d.id) UI.deck = null; toast(`Deleted “${d.name}”`); return render(); }
     case 'import': {
       const r = await parseDeck($('#imp').value); const nm = $('#impname').value.trim(); if (nm) r.name = nm;
       if (!r.leaders.length && !r.cards.length) { $('#impmsg').innerHTML = `<p class="err">Couldn’t read any cards. ${r.missing.slice(0, 5).map(esc).join('; ')}</p>`; return; }
@@ -2852,7 +2853,7 @@ async function handle(a, el, e) {
     case 'newdeck': { const d = { id: 'd' + rid(10), name: 'New deck', leaders: [], base: null, cards: [] }; await Decks.save(d); UI.deck = d.id; return render(); }
     case 'savedeck': { const d = Decks.get(UI.deck); d.name = $('#dname').value.trim() || d.name; await Decks.save(d); toast('Saved'); return render(); }
     case 'copydeck': { const s = Decks.get(UI.deck); const d = { id: 'd' + rid(10), name: s.name + ' (copy)', leaders: [...s.leaders], base: s.base, cards: [...s.cards] }; await Decks.save(d); UI.deck = d.id; return render(); }
-    case 'deldeck': { if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Click again to delete'; return; } await Decks.del(UI.deck); UI.deck = null; return render(); }
+    case 'deldeck': { if (Decks.get(UI.deck)?.sample) { toast('Built-in decks can’t be deleted'); return; } if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Click again to delete'; return; } await Decks.del(UI.deck); UI.deck = null; return render(); }
     case 'exportdeck': { const t = deckText(Decks.get(UI.deck)); try { await navigator.clipboard.writeText(t); toast('Deck list copied'); } catch { modal(`<h3>Deck list</h3><textarea readonly>${esc(t)}</textarea>`); } return; }
     case 'testdeck': ls.set('ts-lastdeck', UI.deck); VIEW = 'solo'; return render();
     case 'rmcard': case 'rmlead': case 'rmbase': { const d = Decks.get(UI.deck), c = el.dataset.c; if (a === 'rmcard') d.cards.splice(d.cards.indexOf(c), 1); if (a === 'rmlead') d.leaders = d.leaders.filter(x => x !== c); if (a === 'rmbase') d.base = null; d.name = $('#dname')?.value || d.name; await Decks.save(d); return render(); }
