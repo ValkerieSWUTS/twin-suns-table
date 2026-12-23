@@ -40,8 +40,9 @@ const TOKEN_OTHER = {
   force: { id: 'tok-force', n: 'The Force', t: 'Token', c: 0, as: [], tr: [], tx: '(The Force is with you. When you use the Force, remove this token from play.)' },
 };
 const TOKEN_KIND = { 'tie fighter': 'tie', 'x-wing': 'xwing', 'battle droid': 'droid', 'clone trooper': 'clone', spy: 'spy', beast: 'beast', mandalorian: 'mando' };
+const DATA_V = (document.currentScript?.src || '').match(/[?&]v=(\d+)/)?.[1] || '';
 async function loadJSON(url, onProg) {
-  const r = await fetch(url); if (!r.ok) throw new Error(url + ' ' + r.status);
+  const r = await fetch(WEB && DATA_V && /\.json$/.test(url) ? `${url}?v=${DATA_V}` : url); if (!r.ok) throw new Error(url + ' ' + r.status);
   if (!onProg || !r.body) return r.json();
   const rd = r.body.getReader(); let got = 0; const parts = [];
   for (; ;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onProg(got); }
