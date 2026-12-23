@@ -329,3 +329,7 @@ body.light .hand{background:var(--deep)}body.hc .hand{background:var(--deep)}
 .cpt.on{outline-color:var(--accent,#5aa9ff);box-shadow:0 0 0 6px rgba(90,169,255,.25)}
 .cpt.on::after{content:"✓";position:absolute;top:6px;right:8px;background:var(--accent,#5aa9ff);color:#fff;border-radius:50%;width:24px;height:24px;display:grid;place-items:center;font-weight:700}
 .cpwait{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--panel,#1e2633);border:1px solid var(--line,#34404f);padding:8px 14px;border-radius:999px;z-index:60}
+/* cards lift a little on hover (translate composes with the exhausted tilt) */
+.cd{transition:translate .14s ease, box-shadow .14s ease, transform .2s}
+.cd:hover{translate:0 -4px;box-shadow:0 8px 18px rgba(0,0,0,.45)}
+body.calm .cd{transition:none}

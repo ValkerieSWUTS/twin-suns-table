@@ -91,17 +91,31 @@ function hmenuFor(iid) {
   if (!can) h += `<span class="hmwhy">${ready < cost ? `Needs ${cost} ready, you have ${ready}` : 'No unit to attach it to'}</span>`;
   return h;
 }
-document.addEventListener('mouseover', e => {
-  if (!GAME || VIEW !== 'table') return; const hm = $('#hmenu'); if (!hm) return;
-  if (e.target.closest?.('#hmenu')) { clearTimeout(HM_T); return; }
-  const cd = e.target.closest?.('.hand .cd[data-i]');
-  if (!cd) { clearTimeout(HM_T); HM_T = setTimeout(hideHMenu, 260); return; }
-  clearTimeout(HM_T); const iid = cd.dataset.i; if (hm.dataset.i === iid && !hm.hidden) return;
-  const html = hmenuFor(iid); if (!html) return hideHMenu();
-  hm.innerHTML = html; hm.dataset.i = iid; hm.hidden = false;
-  const r = cd.getBoundingClientRect(), w = hm.offsetWidth, hh = hm.offsetHeight;
-  hm.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px'; hm.style.top = Math.max(8, r.top - hh - 6) + 'px';
-}, { passive: true });
+// Card click menu: hand cards get Play (greyed out when you can't) and Card ⓘ; cards in play get Attack, Action and Card ⓘ
+function myTurnFor(sid) { const m = GAME.meta; return m.phase === 'action' && m.active === sid && (sid === GAME.view || (GAME.local && !isBot(sid))) && mine(sid); }
+function cmenuFor(iid) {
+  const x = inst(iid); if (!x || !GAME?.meta) return ''; const m = GAME.meta, sid = iid.split('-')[0], d = def(x); const busy = pendingTrigs().length ? `Resolve ⚡ ${pendingTrigs()[0].n} first` : m.patk ? 'Finish the current attack first' : m.cpick ? 'Finish the current pick first' : '';
+  const info = `<button data-act="cinfo" data-i="${esc(iid)}">Card ⓘ</button>`;
+  const dis = (lab, why) => `<button disabled aria-disabled="true" title="${esc(why)}">${lab}</button><span class="hmwhy">${esc(why)}</span>`;
+  if (x.z === 'hand') { if (!seen(sid)) return '';
+    const h = hmenuFor(iid); if (h) return h + info;
+    const why = busy || (m.phase !== 'action' ? 'Cards are played in the action phase' : m.active !== sid ? 'It isn’t your turn' : !mine(sid) ? 'Not your card' : 'You can’t play it right now');
+    return dis('▶ Play', why) + info; }
+  if (['ground', 'space', 'leader', 'base', 'up'].includes(x.z)) { let h = '';
+    const holder = x.z === 'up' && !x.pil ? x.at : iid, hx = inst(holder) || x, actor = ctrlOf({ sid: holder.split('-')[0], x: hx }), turn = myTurnFor(actor);
+    if (['ground', 'space'].includes(x.z)) { const tg = targets(iid); const why = busy || (!turn ? (actor !== GAME.view && !GAME.local ? 'Not your unit' : m.phase !== 'action' ? 'Only in the action phase' : 'It isn’t your turn') : x.ex ? 'It is exhausted' : !tg.length ? 'Nothing it can attack' : '');
+      h += why ? dis('⚔ Attack', why) : `<button class="pri" data-act="attack" data-i="${esc(iid)}">⚔ Attack</button>`; }
+    if (x.z === 'leader' && turn && !busy && !x.epic && BY[x.c]?.b) { const need = BY[x.c].b.c || 0, ok = resCount(actor).all >= need; h += `<button data-act="deploy" data-i="${esc(iid)}" ${ok ? '' : 'disabled'} title="${ok ? '' : esc(`Needs ${need} resources`)}">⬆ Deploy (${need} resources)</button>`; }
+    const acts = x.z === 'up' && !x.pil ? actionsOf(holder).filter(q => q.src === iid) : actionsOf(iid);
+    if (!acts.length) h += dis('⚡ Action', 'This card has no action ability');
+    for (const q of acts) { const why = busy || (!turn ? (actor !== GAME.view && !GAME.local ? 'Not your card' : 'It isn’t your turn') : actionBlock(actor, q));
+      h += why ? dis(`⚡ Action [${esc(q.label)}]`, why) : `<button class="pri" data-act="useact" data-h="${esc(holder)}" data-n="${q.idx}" title="${esc(q.body)}">⚡ Action [${esc(q.label)}]</button>`; }
+    return h + info; }
+  return ''; }
+function openCMenu(iid, el) { const hm = $('#hmenu'); if (!hm || !el) return false; const html = cmenuFor(iid); if (!html) return false;
+  hm.innerHTML = html; hm.dataset.i = iid; hm.hidden = false; const r = el.getBoundingClientRect(), w = hm.offsetWidth, hh = hm.offsetHeight;
+  hm.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px'; hm.style.top = (r.top - hh - 8 > 8 ? r.top - hh - 8 : Math.min(innerHeight - hh - 8, r.bottom + 8)) + 'px'; return true; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideHMenu(); });
 document.addEventListener('scroll', hideHMenu, { passive: true, capture: true });
 document.addEventListener('mouseleave', () => { const z = $('#zoom'); if (z) z.hidden = true; });
 document.addEventListener('pointerdown', () => { const z = $('#zoom'); if (z) z.hidden = true; }, true);
@@ -2561,13 +2575,14 @@ document.addEventListener('click', async e => {
   const a = el.dataset.act;
   if (el.tagName === 'A') e.preventDefault();
   // table card clicks
-  if (!a && el.dataset.i && GAME) { return clickCard(el.dataset.i); }
+  if (!e.target.closest('#hmenu')) hideHMenu(); else if (a) setTimeout(hideHMenu, 0);
+  if (!a && el.dataset.i && GAME) { return clickCard(el.dataset.i, el); }
   if (a === 'chatf') return;
   try { await handle(a, el, e); } catch (err) { console.error(err); toast('Something went wrong: ' + (err?.message || err)); }
 });
 function confirmLeave() { return true; }
 document.addEventListener('submit', e => { e.preventDefault(); if (e.target.dataset.act === 'chatf') { const i = $('#chat'); const t = i.value.trim(); if (t && GAME) { log(t, true); i.value = ''; } } });
-function clickCard(iid) {
+function clickCard(iid, el) {
   const x = inst(iid); if (!x) return;
   { const m = GAME.meta, sid = iid.split('-')[0]; if (!UI.mode && m.phase === 'setup' && x.z === 'hand' && sid === GAME.view && mine(sid) && GAME.seats[sid]?.setup === 1) { const need = Math.max(0, 2 - resCount(sid).all); UI.rsel = (UI.rsel || []).filter(i => inst(i)?.z === 'hand'); if (UI.rsel.includes(iid)) UI.rsel = UI.rsel.filter(i => i !== iid); else if (need) { UI.rsel.push(iid); if (UI.rsel.length > need) UI.rsel.shift(); } else return toast('You already have 2 resources'); return schedule(); } }
   if (UI.mode) {
@@ -2604,6 +2619,7 @@ function clickCard(iid) {
     }
     if (md.kind === 'capture' && ['ground', 'space'].includes(x.z) && iid !== md.iid) { act(() => captureUnit(md.iid, iid)); UI.mode = null; schedule(); return; }
   }
+  if (VIEW === 'table' && GAME.meta?.status === 'playing' && openCMenu(iid, el)) return;
   UI.sel = UI.sel === iid ? null : iid; schedule();
 }
 const BLOCKED = ['useact', 'endturn', 'pass', 'counter', 'play', 'attack', 'pilot', 'ldpilot', 'deploy', 'rgdraw', 'rgready', 'm-resolve'];
@@ -2611,6 +2627,7 @@ async function handle(a, el, e) {
   const v = GAME?.view, iid = el.dataset.i || UI.sel;
   if (GAME?.meta && BLOCKED.includes(a) && (pendingTrigs().length || GAME.meta.patk)) { const tr = pendingTrigs()[0]; toast(tr ? `Resolve ⚡ ${tr.n} (${tr.lab}) first` : 'Finish the current attack first'); return; }
   switch (a) {
+    case 'cinfo': { hideHMenu(); UI.sel = iid; return schedule(); }
     case 'useact': { const h = el.dataset.h; UI.sel = null; return act(() => useAction(h, +el.dataset.n)); }
     case 'trig-opt': { const tr = pendingTrigs().find(t => t.id === el.dataset.id); if (!tr) return; const e = trigFx(tr), i = +el.dataset.o, o = e.opts[i];
       if (o.t === 'pick') { if (!decidePickTargets(o, tr.s).length) return act(() => { applyDecision(e, i, null); clearTrig(tr.id); }); UI.mode = { kind: 'trig', id: tr.id, opt: i }; toast('Click one of your glowing cards'); return schedule(); }
