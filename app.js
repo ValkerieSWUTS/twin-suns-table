@@ -22,12 +22,24 @@ const ASP = { Vigilance: '#2f6fd6', Command: '#2f9e44', Aggression: '#d63b2f', C
 const ASPI = { vigilance: 'Vigilance', command: 'Command', aggression: 'Aggression', cunning: 'Cunning', heroism: 'Heroism', villainy: 'Villainy' };
 let CARDS = [], BY = {}, BONUS = {}, SAMPLES = [], PRINT = null, IDX = {};
 const TOKENS = {
-  droid: { n: 'Battle Droid', t: 'Token Unit', p: 1, h: 1, ar: ['Ground'], tr: ['Separatist', 'Droid', 'Trooper'] },
-  clone: { n: 'Clone Trooper', t: 'Token Unit', p: 2, h: 2, ar: ['Ground'], tr: ['Republic', 'Clone', 'Trooper'] },
-  spy: { n: 'Spy', t: 'Token Unit', p: 0, h: 2, ar: ['Ground'], tr: ['Official'] },
-  xwing: { n: 'X-Wing', t: 'Token Unit', p: 2, h: 2, ar: ['Space'], tr: ['Rebel', 'Vehicle', 'Fighter'] },
-  tie: { n: 'TIE Fighter', t: 'Token Unit', p: 1, h: 1, ar: ['Space'], tr: ['Imperial', 'Vehicle', 'Fighter'] },
+  droid: { id: 'tok-droid', n: 'Battle Droid', t: 'Token Unit', c: 0, p: 1, h: 1, ar: ['Ground'], as: ['Villainy'], tr: ['Separatist', 'Droid', 'Trooper'], tx: '', kw: [], set: 'TWI', num: 'Token' },
+  clone: { id: 'tok-clone', n: 'Clone Trooper', t: 'Token Unit', c: 0, p: 2, h: 2, ar: ['Ground'], as: ['Heroism'], tr: ['Republic', 'Clone', 'Trooper'], tx: '', kw: [], set: 'TWI', num: 'Token' },
+  spy: { id: 'tok-spy', n: 'Spy', t: 'Token Unit', c: 0, p: 0, h: 2, ar: ['Ground'], as: [], tr: ['Official'], tx: 'Raid 2 (This unit gets +2/+0 while attacking.)', kw: ['Raid'], set: 'SEC', num: 'Token' },
+  xwing: { id: 'tok-xwing', n: 'X-Wing', t: 'Token Unit', c: 0, p: 2, h: 2, ar: ['Space'], as: ['Heroism'], tr: ['Vehicle', 'Fighter'], tx: '', kw: [], set: 'JTL', num: 'Token' },
+  tie: { id: 'tok-tie', n: 'TIE Fighter', t: 'Token Unit', c: 0, p: 1, h: 1, ar: ['Space'], as: ['Villainy'], tr: ['Vehicle', 'Fighter'], tx: '', kw: [], set: 'JTL', num: 'Token' },
+  beast: { id: 'tok-beast', n: 'Beast', t: 'Token Unit', c: 0, p: 3, h: 3, ar: ['Ground'], as: [], tr: ['Creature'], tx: '', kw: [], set: 'HMW', num: 'Token' },
+  mando: { id: 'tok-mando', n: 'Mandalorian', t: 'Token Unit', c: 0, p: 2, h: 2, ar: ['Ground'], as: ['Vigilance'], tr: ['Mandalorian'], tx: 'Shielded (When you play this unit, give a Shield token to it.)', kw: ['Shielded'], set: 'ASH', num: 'Token' },
 };
+// Token upgrades and other tokens: shown in card details (they are tracked as counters on units).
+const TOKEN_OTHER = {
+  shield: { id: 'tok-shield', n: 'Shield', t: 'Token Upgrade', c: 0, p: 0, h: 0, as: [], tr: ['Armor'], tx: 'If damage would be dealt to attached unit, prevent that damage. If you do, defeat a Shield token on it.' },
+  exp: { id: 'tok-exp', n: 'Experience', t: 'Token Upgrade', c: 0, p: 1, h: 1, as: [], tr: ['Learned'], tx: 'Attached unit gets +1/+1.' },
+  weak: { id: 'tok-weak', n: 'Weakness', t: 'Token Upgrade', c: 0, p: -1, h: -1, as: [], tr: ['Condition'], tx: 'Attached unit gets -1/-1.' },
+  adv: { id: 'tok-adv', n: 'Advantage', t: 'Token Upgrade', c: 0, p: 1, h: 0, as: [], tr: ['Innate'], tx: "When attached unit's attack or defense ends: Defeat this upgrade." },
+  credit: { id: 'tok-credit', n: 'Credit', t: 'Token', c: 0, as: [], tr: ['Supply'], tx: 'While paying resources, you may defeat this token. If you do, pay 1 resource less.' },
+  force: { id: 'tok-force', n: 'The Force', t: 'Token', c: 0, as: [], tr: [], tx: '(The Force is with you. When you use the Force, remove this token from play.)' },
+};
+const TOKEN_KIND = { 'tie fighter': 'tie', 'x-wing': 'xwing', 'battle droid': 'droid', 'clone trooper': 'clone', spy: 'spy', beast: 'beast', mandalorian: 'mando' };
 async function loadJSON(url, onProg) {
   const r = await fetch(url); if (!r.ok) throw new Error(url + ' ' + r.status);
   if (!onProg || !r.body) return r.json();
@@ -759,7 +771,7 @@ function rescue(iid, why) {
 }
 function createToken(sid, kind, n = 1, ex = true, cu) {
   const s = GAME.seats[sid]; let t = s.tok || 0; const cards = {};
-  for (let i = 0; i < n; i++) { const iid = `${sid}-t${(t++).toString(36)}`; const ar = (cu?.ar || TOKENS[kind]?.ar || ['Ground'])[0].toLowerCase(); cards[iid] = { tok: kind, z: ar, ex, k: nk(), d: 0, ...(cu ? { cu } : {}) }; }
+  for (let i = 0; i < n; i++) { const iid = `${sid}-t${(t++).toString(36)}`; const ar = (cu?.ar || TOKENS[kind]?.ar || ['Ground'])[0].toLowerCase(); cards[iid] = { tok: kind, z: ar, ex, k: nk(), d: 0, ...(cu ? { cu } : {}), ...((TOKENS[kind]?.kw || []).includes('Shielded') ? { sh: 1 } : {}) }; }
   sp(sid, { cards, tok: t }); log(`${seatName(sid)} creates ${n} ${cu?.n || TOKENS[kind].n} token${n > 1 ? 's' : ''}`);
 }
 function resolveAttack(a, t, ap, dp, ow) {
@@ -1077,7 +1089,7 @@ const FX2 = [
   { k: 'readyres', re: /Ready (a|\d+|up to \d+) resources?/i },
   { k: 'buff', re: new RegExp(`Give (an?|another|each) ${WORDS}unit ([+\\-–]\\d+)\\/([+\\-–]\\d+) for this phase`, 'i') },
   { k: 'bounce', re: new RegExp(`Return an? ${WORDS}unit(?: (?:with|that costs) (\\d+) or less( power| cost| HP)?)? to its owner's hand`, 'i'), harm: true },
-  { k: 'token', re: /Create (an?|\d+|two|three) (TIE Fighter|X-Wing|Battle Droid|Clone Trooper|Spy)s? tokens?/i },
+  { k: 'token', re: /Create (an?|\d+|two|three) (TIE Fighter|X-Wing|Battle Droid|Clone Trooper|Spy|Beast|Mandalorian)s? tokens?/i },
 ];
 const NUMW = { a: 1, an: 1, two: 2, three: 3 };
 const num = s => NUMW[String(s).toLowerCase()] ?? (+String(s).replace(/\D/g, '') || 1);
@@ -1131,7 +1143,7 @@ function readFx0(body) {
       case 'ready': Object.assign(e, { each: /each|all/i.test(g[0]), other: /another/i.test(g[0]), w: g[1] || '' }); break;
       case 'buff': Object.assign(e, { each: /each/i.test(g[0]), other: /another/i.test(g[0]), w: g[1] || '', bp: +g[2].replace('–', '-'), bh: +g[3].replace('–', '-') }); break;
       case 'bounce': Object.assign(e, { w: g[0] || '', lim: g[1] ? +g[1] : null, by: (g[2] || (/that costs/i.test(m[0]) ? 'cost' : '')).trim().toLowerCase() }); break;
-      case 'token': Object.assign(e, { n: num(g[0]), kind: { 'tie fighter': 'tie', 'x-wing': 'xwing', 'battle droid': 'droid', 'clone trooper': 'clone', spy: 'spy' }[g[1].toLowerCase()] }); break;
+      case 'token': Object.assign(e, { n: num(g[0]), kind: TOKEN_KIND[g[1].toLowerCase()] }); break;
     }
     const at = body.indexOf(m[0]); e.rest = body.slice(at + m[0].length); e.pre = body.slice(0, at);
     return e;
@@ -2243,6 +2255,8 @@ function cardDetailHTML(c, x) {
   const leader = c.t === 'Leader' || c.front; const f = c.front || c;
   const fs = artSrc(f), bs = leader ? artSrc(f, true) : null;
   const pics = fs ? `<div class="pics">${c.front && bs ? imgTag(bs) + imgTag(fs) : imgTag(fs) + (bs ? imgTag(bs) : '')}</div>` : '';
+  const tokOn = x ? [['shield', x.sh], ['exp', x.xp], ['weak', x.wk]].filter(([, n]) => n > 0) : [];
+  const tokRow = tokOn.length && ART() && ARTMAP ? `<div class="tokon"><div class="muted">Tokens on this unit</div><div class="row">${tokOn.map(([k, n]) => `<span class="tokmini" title="${esc(TOKEN_OTHER[k].n)}">${artSrc(TOKEN_OTHER[k]) ? imgTag(artSrc(TOKEN_OTHER[k])) : ''}<b>${esc(TOKEN_OTHER[k].n)} ×${esc(n)}</b><small>${esc(TOKEN_OTHER[k].tx)}</small></span>`).join('')}</div></div>` : '';
   let h = pics + `<div><h3>${esc(c.n)}</h3>${c.s ? `<div class="muted">${esc(c.s)}</div>` : ''}<div class="row" style="margin-top:4px">${(c.as || []).map(a => `<span class="asp" style="background:${ASP[a]};color:${a === 'Heroism' ? '#2a1d12' : '#fff'}">${esc(a)}</span>`).join(' ')} <span class="pill">${esc(c.t)}</span>${c.set ? `<span class="pill">${esc(c.set)} ${esc(c.num)}</span>` : ''}${c.ar ? `<span class="pill">${esc(c.ar.join('/'))}</span>` : ''}</div></div>`;
   const st = []; if (c.c != null && c.t !== 'Base') st.push(`Cost ${esc(c.c)}`); if (!['Event', 'Upgrade', 'Base'].includes(c.t) && c.p != null) st.push(`${esc(c.p)} power`); if (c.h != null && c.t !== 'Upgrade' && c.t !== 'Event') st.push(`${esc(c.h)} HP`);
   if (c.t === 'Upgrade' && BONUS[c.id]) st.push(`+${BONUS[c.id][0]}/+${BONUS[c.id][1]}`);
@@ -2251,7 +2265,7 @@ function cardDetailHTML(c, x) {
   if (c.tx) h += `<div class="tx">${icons(c.tx)}</div>`; if (c.ax) h += `<div class="tx muted">${icons(c.ax)}</div>`;
   if (leader && f.b && !c.front) h += `<div class="tx"><b>Unit side (deploy ${esc(f.b.c)}, ${esc(f.b.p)}/${esc(f.b.h)}):</b> ${icons(f.b.tx)}</div>`;
   if (c.front) h += `<div class="tx muted"><b>Leader side:</b> ${icons(f.tx)}</div>`;
-  return h;
+  return h + tokRow;
 }
 function viewRules() {
   return `<div class="page">${hero('Twin Suns quick rules', 'The official format rules this table is built around, from the Comprehensive Rules v9.0 (9 Oct 2026).')}
@@ -2272,7 +2286,7 @@ function cardTile(iid, opts = {}) {
   let ph = '';
   if (x.z === 'base') ph = `<span class="hpbig">${esc(Math.max(0, d.h - (x.d || 0)))}<small>/${esc(d.h)}</small></span>`;
   else if (d.t === 'Unit' || d.t === 'Leader Unit' || d.t === 'Token Unit' || (x.z === 'leader')) ph = `<span class="ph${s?.aura?.length ? ' aura' : ''}"><span class="p">${esc(s ? s.p : d.p ?? 0)}</span><span class="h">${esc(s ? s.h : d.h ?? 0)}</span></span>`;
-  const real = x.tok ? null : BY[x.c]; const back = real && real.t === 'Leader' && x.side === 'U'; const src = artSrc(real, back);
+  const real = x.tok ? null : BY[x.c]; const back = real && real.t === 'Leader' && x.side === 'U'; const src = x.tok ? artSrc(TOKENS[x.tok]) : artSrc(real, back);
   const wide = src && (x.z === 'base' || (x.z === 'leader' && !back)); let mod = '';
   if (src && s && x.z !== 'base') { const pd = d.p ?? 0, hd = d.h ?? 0; if (s.p !== pd || s.h !== hd || x.z === 'leader') mod = `<span class="mod">${esc(s.p)}/${esc(s.h)}</span>`; }
   const own = SEATCOL[sid]; const ctl = x.ctrl ? `<span class="pill" style="position:absolute;left:8px;bottom:38px;font-size:9px;border-color:${own}">${esc(seatName(sid))}</span>` : '';

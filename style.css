@@ -333,3 +333,7 @@ body.light .hand{background:var(--deep)}body.hc .hand{background:var(--deep)}
 .cd{transition:translate .14s ease, box-shadow .14s ease, transform .2s}
 .cd:hover{translate:0 -4px;box-shadow:0 8px 18px rgba(0,0,0,.45)}
 body.calm .cd{transition:none}
+.tokon{margin-top:8px}.tokon .row{gap:8px;flex-wrap:wrap}
+.tokmini{display:flex;gap:6px;align-items:flex-start;max-width:260px;background:var(--panel2,rgba(255,255,255,.04));border-radius:8px;padding:4px 6px}
+.tokmini .spr{background-repeat:no-repeat;width:44px;height:61px;flex:none;border-radius:4px;display:block}
+.tokmini b{display:block;font-size:12px}.tokmini small{display:block;font-size:11px;opacity:.8;line-height:1.25}
