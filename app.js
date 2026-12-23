@@ -2326,7 +2326,8 @@ function centerHTML() {
       <button class="pri" data-act="endturn">Done, next player</button>${!left.length ? '<button data-act="pass">Pass for the round</button>' : ''}`
       : `<div class="ctr">${['initiative', 'blast', 'plan'].map(k => `<span class="pill">${lbl[k][0]}: ${cnt[k] ? esc(seatName(cnt[k])) : 'available'}</span>`).join('')}</div><span class="muted">${esc(seatName(m.active))} is acting.</span>`;
   } else if (m.phase === 'regroup' && s && mine(v)) {
-    ctl = s.regroup ? '<span class="muted">Waiting for others to regroup…</span>' : `<div><b>Regroup:</b> ${s.rgDraw === m.round ? '✓ drew 2' : '<button data-act="rgdraw">Draw 2</button>'} You may resource 1 card from hand. </div><button class="pri" data-act="rgready">Ready all &amp; finish</button>`;
+    const drew = s.rgDraw === m.round, did = s.rgRes === m.round, k = (UI.rsel || []).filter(i => inst(i)?.z === 'hand').length;
+    ctl = s.regroup ? '<span class="muted">Waiting for others to regroup…</span>' : `<div><b>Regroup:</b> ${drew ? '✓ drew 2.' : '<button class="pri" data-act="rgdraw">Draw 2</button> First draw 2.'} ${!drew ? 'Then you may resource 1 card from your hand.' : did ? '✓ resourced a card.' : 'Click up to 1 card in your hand to pick it, then press Resource (or skip it).'}</div>${drew && !did ? `<button class="pri" data-act="rgres" ${k ? '' : 'disabled'}>Resource ${k ? 'selected card' : 'a card'}</button>` : ''}<button class="${drew && (did || !k) ? 'pri' : ''}" data-act="rgready">${drew ? '' : 'Draw 2, '}Ready all &amp; finish</button>`;
   }
   if (!isHost() && GAME.meta.phase === 'regroup' && live().every(x => GAME.seats[x].regroup)) ctl += '<button data-act="nextround">Start next round</button>';
   const seatsel = GAME.local || seats.filter(x => seen(x)).length > 1 ? `<label>Acting as<select id="viewas">${seats.map(x => `<option value="${x}" ${x === v ? 'selected' : ''}>${esc(seatName(x))}</option>`).join('')}</select></label>` : '';
@@ -2584,6 +2585,7 @@ function confirmLeave() { return true; }
 document.addEventListener('submit', e => { e.preventDefault(); if (e.target.dataset.act === 'chatf') { const i = $('#chat'); const t = i.value.trim(); if (t && GAME) { log(t, true); i.value = ''; } } });
 function clickCard(iid, el) {
   const x = inst(iid); if (!x) return;
+  { const m = GAME.meta, sid = iid.split('-')[0], st = GAME.seats[sid]; if (!UI.mode && m.phase === 'regroup' && x.z === 'hand' && sid === GAME.view && mine(sid) && st && !st.regroup && st.rgDraw === m.round && st.rgRes !== m.round) { UI.rsel = (UI.rsel || []).includes(iid) ? [] : [iid]; return schedule(); } }
   { const m = GAME.meta, sid = iid.split('-')[0]; if (!UI.mode && m.phase === 'setup' && x.z === 'hand' && sid === GAME.view && mine(sid) && GAME.seats[sid]?.setup === 1) { const need = Math.max(0, 2 - resCount(sid).all); UI.rsel = (UI.rsel || []).filter(i => inst(i)?.z === 'hand'); if (UI.rsel.includes(iid)) UI.rsel = UI.rsel.filter(i => i !== iid); else if (need) { UI.rsel.push(iid); if (UI.rsel.length > need) UI.rsel.shift(); } else return toast('You already have 2 resources'); return schedule(); } }
   if (UI.mode) {
     const md = UI.mode;
@@ -2680,7 +2682,8 @@ async function handle(a, el, e) {
     case 'endturn': return act(() => endTurn(v));
     case 'pass': return act(() => passFinal(v));
     case 'rgdraw': return act(() => regroupDraw(v));
-    case 'rgready': return act(() => regroupReady(v));
+    case 'rgres': { const pick = (UI.rsel || []).filter(i => inst(i)?.z === 'hand' && i.split('-')[0] === v).slice(0, 1); if (!pick.length) return toast('Click a card in your hand to pick it first'); UI.rsel = []; return act(() => { moveTo(pick[0], 'resource', { ex: false }); sp(v, { rgRes: GAME.meta.round }); log(`${seatName(v)} resources a card`); }); }
+    case 'rgready': { const st = GAME.seats[v], pick = (UI.rsel || []).filter(i => inst(i)?.z === 'hand' && i.split('-')[0] === v).slice(0, 1); UI.rsel = []; return act(() => { if (st.rgDraw !== GAME.meta.round) regroupDraw(v); if (pick.length && st.rgRes !== GAME.meta.round) { moveTo(pick[0], 'resource', { ex: false }); sp(v, { rgRes: GAME.meta.round }); log(`${seatName(v)} resources a card`); } regroupReady(v); }); }
     case 'nextround': return act(() => startRound());
     case 'tokens': return tokenModal();
     case 'res': { const sid = el.dataset.s; if (!seen(sid)) return toast(`${seatName(sid)} has ${resCount(sid).all} resources, ${resCount(sid).ready} ready`); return listModal('Resources', sid, zoneList(sid, 'resource'), [['exh', 'Exhaust/ready'], ['hand', 'To hand'], ['discard', 'Discard']], `${resCount(sid).ready} of ${resCount(sid).all} ready`); }
