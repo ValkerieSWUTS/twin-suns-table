@@ -1245,6 +1245,7 @@ function fxTargets(e, sid, src, ctx) {
   }).map(o => o.iid));
 }
 function fxLabel(e) {
+  if (e.k === 'oppmay') return `Each opponent may heal ${e.heal} from their base`; if (e.k === 'omayask') return 'Heal your base?';
   if (e.k === 'hammer') return `+${e.ap}/+0 for this attack, then defeat this unit`;
   if (e.k === 'dplay') return `Play ${e.dtp ? 'a unit defeated this phase' : 'a ' + (e.w ? e.w + ' ' : '') + e.t} from your discard pile for ${e.n} less`;
   if (e.k === 'resready') return 'Resource a card from your hand, ready'; if (e.k === 'defres1') return `Defeat ${e.n > 1 ? e.n + ' friendly resources' : 'a friendly resource'}`;
@@ -1283,6 +1284,11 @@ function applyFx2(sid, e, t, srcName, src) {
   if (e.ref && !t) t = e.refT;
   const tz = t && !Array.isArray(t) && inst(t) ? inst(t).z : null;
   switch (e.k) {
+    case 'oppmay': { const A = e.srcCtl || sid, o = live(), ai = o.indexOf(A); const ask = [...o.slice(ai + 1), ...o.slice(0, ai)].filter(x => x !== A);
+      if (!ask.length) { log(`${srcName}: no opponents`); break; } const id = 'om' + rid(5); mp({ omay: { [id]: { A, ask, i: 0, yes: [], heal: e.heal, xp: e.xp, src, n: srcName } } });
+      announce(`${srcName}: in player order, each opponent may heal ${e.heal} from their base. ${seatName(A)} gives ${e.xp} Experience tokens to a unit for each one that does.`); omayNext(id); break; }
+    case 'omayask': { const q = GAME.meta.omay?.[e.id]; if (!q) break; let yes = t === 'yes'; if (t !== 'yes' && t !== 'no') { const b = baseOf(e.opp), d = b ? inst(b).d || 0 : 0; yes = d >= q.heal || (b && def(inst(b)).h - d <= 8); }
+      log(`${srcName}: ${seatName(e.opp)} ${yes ? `chooses to heal ${q.heal} from their base` : 'declines'}`); const nq = { ...q, i: q.i + 1, yes: yes ? [...q.yes, e.opp] : q.yes }; mp({ omay: { [e.id]: nq } }); GAME.meta.omay = { ...(GAME.meta.omay || {}), [e.id]: nq }; omayNext(e.id); break; }
     case 'hammer': { const P = GAME.meta.patk; if (!P || P.a !== src) { log(`${srcName}: no attack in progress`); break; } if (inst(P.t)?.z === 'base') { log(`${srcName}: it's attacking a base, so nothing happens`); break; }
       let yes = t === 'yes'; if (t !== 'yes' && t !== 'no') { const tr = stats(P.t), me = stats(src); yes = me.p < tr.rem && me.p + e.ap >= tr.rem; }
       if (!yes) { log(`${srcName}: declines the +${e.ap}/+0`); break; }
@@ -1402,7 +1408,15 @@ function chainNext(sid, e, t, srcName, src, tz) {
 
 
 // ---------- more effect shapes (found in bot test games) ----------
+function omayNext(id) { const q = GAME.meta.omay?.[id]; if (!q) return;
+  if (q.i < q.ask.length) { const o = q.ask[q.i]; fire([{ src: q.src, n: q.n, lab: `${seatName(o)} decides`, body: `You may heal ${q.heal} damage from your base. If you do, ${seatName(q.A)} gives ${q.xp} Experience tokens to a unit.`, fx: { k: 'omayask', id, opp: o } }], o); return; }
+  mp({ omay: { [id]: null } });
+  for (const o of q.yes) { const b = baseOf(o); if (!b) continue; const was = inst(b).d || 0; setCard(b, { d: Math.max(0, was - q.heal) }); log(`${q.n}: ${seatName(o)} heals ${Math.min(was, q.heal)} from their base`); }
+  if (!q.yes.length) { announce(`${q.n}: no opponent healed, so no Experience tokens`); return; }
+  announce(`${q.n}: ${q.yes.length} opponent${q.yes.length > 1 ? 's' : ''} healed (${q.yes.map(seatName).join(', ')}). ${seatName(q.A)} gives ${q.xp} Experience tokens to a unit ${q.yes.length > 1 ? q.yes.length + ' times' : ''}.`);
+  fire(q.yes.map((o, j) => ({ src: q.src, n: q.n, lab: q.yes.length > 1 ? `Experience (${j + 1} of ${q.yes.length})` : 'Experience', body: `Give ${q.xp} Experience tokens to a unit.` })), q.A); }
 function readExtra(body) { let m;
+  if ((m = body.match(/^\s*(?:In player order, )?each opponent may heal (\d+) damage from their base\.\s*For each player that does, give (\d+) Experience tokens? to a unit\.?/i))) return { k: 'oppmay', heal: +m[1], xp: +m[2], txt: m[0].trim(), pre: '', rest: body.slice(m.index + m[0].length) };
   if ((m = body.match(/^\s*(?:If this unit is attacking a unit, )?(?:you may )?give this unit \+(\d+)\/\+0 for this attack\.\s*If you do, defeat this unit after completing this attack\.?/i))) return { k: 'hammer', ap: +m[1], txt: m[0].trim(), pre: '', rest: body.slice(m.index + m[0].length) };
   if ((m = body.match(/^\s*(you may )?play an?\s*((?:\{\w+\}\s*)?(?:(?:non-)?[A-Z][a-z]+ )*)(unit|upgrade|card)( that was defeated this phase)? from your discard pile\.\s*It costs\s*\{cost_(\d+)\}\s*less\.?(?:\s*If it['’]s an? (\w+) unit, it costs\s*\{cost_(\d+)\}\s*less instead\.?)?/i))) {
     const xr = readRiders(body.slice(m.index + m[0].length)); const end = m.index + m[0].length + xr.used;
@@ -2141,7 +2155,7 @@ function applyConditions(body, sid, src) {
   return { body: b, note };
 }
 // mandatory effects with nothing to choose are applied at once
-const AUTO_KINDS = ['discwin', 'dplay', 'resready', 'defres1', 'forceon', 'resret', 'dmgdef', 'exhdef', 'defups', 'atkmod', 'kwself', 'xpshself', 'eachpl', 'recur', 'resself', 'search', 'discard', 'oppdisc', 'lookdisc', 'mill', 'discwin', 'readyself', 'expself', 'shieldself', 'healself', 'draw', 'token', 'readyres', 'heal', 'dmgself'];
+const AUTO_KINDS = ['oppmay', 'discwin', 'dplay', 'resready', 'defres1', 'forceon', 'resret', 'dmgdef', 'exhdef', 'defups', 'atkmod', 'kwself', 'xpshself', 'eachpl', 'recur', 'resself', 'search', 'discard', 'oppdisc', 'lookdisc', 'mill', 'discwin', 'readyself', 'expself', 'shieldself', 'healself', 'draw', 'token', 'readyres', 'heal', 'dmgself'];
 // ---- the queue ----
 function pendingTrigs() { return Object.entries(GAME?.meta?.trig || {}).filter(([, t]) => t).sort((a, b) => (a[1].late ? 1 : 0) - (b[1].late ? 1 : 0) || a[1].k - b[1].k).map(([id, t]) => ({ id, ...t })); }
 function leaderUnits(sid) { return allCards().filter(o => ctrlOf(o) === sid && BY[o.x.c]?.t === 'Leader' && (['ground', 'space'].includes(o.x.z) || o.x.z === 'up')).length; }
@@ -2153,7 +2167,7 @@ function fire(list, sid) {
     if (isBot(tr.s) && aiLevel()) { withSeat(tr.s, () => aiResolveTrig(tr)); continue; }
     if (tr.fx?.k === 'dmgbase' && tr.fx.who === 'seat' && !/\bmay\b/i.test(tr.body)) { applyFx2(tr.s, tr.fx, null, tr.n, tr.src); announce(`${tr.n} (${tr.lab}): ${tr.fx.n} damage to ${seatName(tr.fx.seat)}’s base`, [baseOf(tr.fx.seat)]); continue; }
     const cd0 = tr.fx ? null : applyConditions(tr.body, tr.s, tr.src); if (cd0 && /^If /i.test(tr.body) && cd0.none) { announce(`${tr.n} (${tr.lab}): ${cd0.note}`); continue; }
-    if (!tr.fx && !/^You may/i.test(tr.body) && !(/^If /i.test(tr.body) && /^If /i.test(cd0.body)) && !/\bmay\b/i.test(cd0.body.split('.')[0])) { const e = trigFx(tr);
+    if (!tr.fx && !/^You may/i.test(tr.body) && !(/^If /i.test(tr.body) && /^If /i.test(cd0.body)) && (!/\bmay\b/i.test(cd0.body.split('.')[0]) || /^(?:In player order, )?each opponent may/i.test(cd0.body))) { const e = trigFx(tr);
       if (e?.k === 'none') { announce(`${tr.n} (${tr.lab}): ${e.note}`); continue; }
       const whole = e && (AUTO_KINDS.includes(e.k) || (e.each && ['exhaust', 'dmg', 'defeat', 'weak', 'buff', 'shield', 'exp', 'healunit'].includes(e.k))) && e.txt && applyConditions(tr.body, tr.s, tr.src).body.replace(/\(.*?\)/g, '').replace(/\s*Use this ability only once each round\.?/i, '').replace(/[.\s]+$/, '').trim().toLowerCase() === e.txt.replace(/[.\s]+$/, '').trim().toLowerCase();
       if (whole) { applyFx2(tr.s, e, null, tr.n, tr.src); announce(`${tr.n} (${tr.lab}): ${fxLabel(e)}${e.cnote ? ' — ' + e.cnote : ''}`, inst(tr.src) ? [tr.src] : []); continue; }
@@ -2187,6 +2201,7 @@ function aiResolveTrig(tr) {
   if (e.k === 'arena') { const b = aiArena(sid, e, tr.src); if (!b || (b.v <= 0 && /^you may/i.test(e.then))) { log(`↳ ${tr.n}: no good arena, skipped`); return; } return applyArena(sid, e, b.z, tr.n, tr.src); }
   if (e.k === 'arenapow') { const u = fxTargets(e, sid, tr.src).sort((a, b) => stats(b).p - stats(a).p)[0]; if (!u) { log(`↳ ${tr.n}: no friendly unit to deal the damage`); return; } return applyFx2(sid, e, u, tr.n, tr.src); }
   if (e.k === 'decide2') { const d = aiDecide(e); return applyDecision(e, d.i, d.t); }
+  if (e.k === 'omayask' || e.k === 'hammer') return applyFx2(sid, e, null, tr.n, tr.src);
   if (e.k === 'pickopp') { return sendDecision(e.actor, e.e, tr.src, tr.n, rivalOf(e.actor)); }
   if (e.k === 'choose') return aiChoose(tr, e);
   if (e.k === 'ifeach') return runIfEach(tr, e);
@@ -2848,6 +2863,7 @@ function trigHTML() {
     else if (e?.k === 'pickbase') btn = `<span class="muted">Choose a base:</span>` + live().map(o => { const b = baseOf(o); return b ? B('trig-pbase', `${esc(seatName(o))}’s base (${esc(Math.max(0, def(inst(b)).h - (inst(b).d || 0)))} HP)`, `data-b="${esc(b)}" class="pri sm"`) : ''; }).join('');
     else if (e?.k === 'pickseat') btn = e.seats.map(o => B('trig-seat', esc(seatName(o)) + (o === tr.s ? ' (you)' : ''), `data-o="${esc(o)}"`)).join('');
     else if (e?.k === 'pickopp') btn = e.opps.map(o => B('trig-opp', `Ask ${esc(seatName(o))}`, `data-o="${esc(o)}"`)).join('');
+    else if (e?.k === 'omayask') { const q = GAME.meta.omay?.[e.id]; btn = B('trig-yes', `Yes: heal ${q?.heal ?? ''} from my base`, 'class="pri sm"') + B('trig-no', 'No'); }
     else if (e?.k === 'hammer') btn = B('trig-yes', `Yes: +${e.ap}/+0, then defeat it after the attack`, 'class="pri sm"') + B('trig-no', 'No');
     else if (e?.k === 'choicedmg2') btn = B('trig-yes', `Deal ${e.n} damage to ${esc(cname(e.t))}`, 'class="pri sm"') + B('trig-no', `Decline (${esc(seatName(e.actor))} draws ${e.m})`);
     else if (e?.k === 'moveup') btn = B('trig-move', 'Move an upgrade: drag it onto a glowing unit', moveSources(e, tr.s, tr.src).length ? 'class="pri sm"' : 'disabled title="No upgrade can move"');
@@ -2856,7 +2872,7 @@ function trigHTML() {
     const capt = e?.k === 'capture' ? capCaptor(e, tr.src, cx) : null;
     if (capt && UI.mode?.kind === 'trig') btn += `<span class="muted">Captor: ${esc(cname(capt))}${e.multi ? ` · picked ${(cx.picked || []).length}${e.multi.total ? ` (${(cx.picked || []).reduce((a, i) => a + Math.max(0, stats(i).rem), 0)}/${e.multi.total} HP)` : ''}` : ''}</span>`;
     if (e?.multi && capt && UI.mode?.kind === 'trig') btn += B('trig-capdone', `Capture ${(cx.picked || []).length} selected`, (cx.picked || []).length ? 'class="pri sm"' : 'disabled');
-    if (!['hammer', 'choicedmg2', 'decide2', 'pickopp', 'pickseat', 'topplay2'].includes(e?.k) && !(e?.k === 'choose' && (tr.done || []).length)) btn += B('trig-done', 'Done (I resolved it by hand)') + B('trig-skip', /^You may|^If /i.test(tr.body) || tr.lab === 'Ambush' ? 'Skip (decline)' : 'Skip');
+    if (!['omayask', 'hammer', 'choicedmg2', 'decide2', 'pickopp', 'pickseat', 'topplay2'].includes(e?.k) && !(e?.k === 'choose' && (tr.done || []).length)) btn += B('trig-done', 'Done (I resolved it by hand)') + B('trig-skip', /^You may|^If /i.test(tr.body) || tr.lab === 'Ambush' ? 'Skip (decline)' : 'Skip');
   } else btn = `<span class="muted">Waiting for ${esc(seatName(tr.s))} to resolve this…</span>`;
   return `<div class="trig"><div><b>⚡ ${esc(tr.n)} · ${esc(tr.lab)}</b>${tr.s !== GAME.view && GAME.local && !/decides$/.test(tr.lab) ? ` <span class="pill">${esc(seatName(tr.s))} decides</span>` : ''}${ps.length > 1 ? ` <span class="muted">(${ps.length - 1} more waiting)</span>` : ''}${GAME.meta.patk ? ' <span class="muted">· the attack’s damage waits for this</span>' : ''}</div>
   <div class="tx">${icons(tr.body)}</div>${tr.note ? `<div class="warn">${esc(tr.note)}</div>` : ''}${e?.nfn === 'drawn' ? `<div class="muted">Cards drawn this phase: ${e.n}</div>` : ''}${e?.cnote || e?.note ? `<div class="cond">🔎 ${esc(e.cnote || e.note)}</div>` : ''}${me && e && !/^Done/.test(btn) && (/^If /i.test(tr.body)) ? '<div class="muted">Check the condition before applying.</div>' : ''}<div class="row">${btn}</div></div>`;
