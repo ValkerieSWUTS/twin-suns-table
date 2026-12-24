@@ -1087,7 +1087,7 @@ const labIs = (labs, t) => labs.some(l => l.toLowerCase() === t.toLowerCase());
 // abilities with this timing on a card in play: its own text, plus abilities its upgrades give it ("Attached unit gains: “On Attack: …”")
 function timedAbilities(iid, timing) {
   const x = inst(iid); if (!x) return []; const d = def(x); const out = [];
-  for (const a of abilitiesOf(d.tx)) if (!a.gained && labIs(a.labs, timing)) out.push({ src: iid, n: d.n, lab: timing, body: a.body });
+  for (const a of abilitiesOf(d.tx)) if (!a.gained && (labIs(a.labs, timing) || (timing === 'When Played' && ['ground', 'space'].includes(x.z) && labIs(a.labs, 'When played as a unit')))) out.push({ src: iid, n: d.n, lab: timing, body: a.body });
   if (x.gtx && x.gtk === phaseKey() && !d.noab) for (const a of abilitiesOf(x.gtx)) if (labIs(a.labs, timing)) out.push({ src: iid, n: `${d.n} (gained this phase)`, lab: timing, body: a.body });
   if (['ground', 'space'].includes(x.z) && !d.noab) for (const u of attachedTo(iid)) { const ud = def(u.x); if (!attachCondOk(ud.tx, d)) continue; for (const a of abilitiesOf(ud.tx)) if (a.gained && labIs(a.labs, timing)) out.push({ src: iid, via: u.iid, n: `${d.n} (from ${ud.n})`, lab: timing, body: a.body }); }
   return out;
@@ -1206,11 +1206,12 @@ function readFx0(body) {
   }
   return null;
 }
-const needsTarget = e => e && ['noab', 'upg', 'upgall', 'kwxp', 'gainkw', 'powdmg', 'arenamove', 'arenapow', 'weak', 'attackwith', 'decidetgt', 'capture', 'rescue', 'dmg', 'defeatn', 'defeat', 'healunit', 'shield', 'exp', 'exhaust', 'ready', 'buff', 'bounce'].includes(e.k) && !e.each || !!(e && e.ref && e.refT);
+const needsTarget = e => e && ['selfpilot', 'noab', 'upg', 'upgall', 'kwxp', 'gainkw', 'powdmg', 'arenamove', 'arenapow', 'weak', 'attackwith', 'decidetgt', 'capture', 'rescue', 'dmg', 'defeatn', 'defeat', 'healunit', 'shield', 'exp', 'exhaust', 'ready', 'buff', 'bounce'].includes(e.k) && !e.each || !!(e && e.ref && e.refT);
 function fxTargets(e, sid, src, ctx) {
   if (!e) return [];
   if (e.k === 'upg') return allCards().filter(o => o.x.z === 'up' && upgOk(o, e, sid)).map(o => o.iid);
   if (e.k === 'upgall') return allCards().filter(o => ['ground', 'space'].includes(o.x.z) && attachedTo(o.iid).some(u => upgOk(u, e, sid))).map(o => o.iid);
+  if (e.k === 'selfpilot') return allCards().filter(o => o.iid !== src && ['ground', 'space'].includes(o.x.z) && (e.who !== 'friendly' || ctrlOf(o) === sid) && (e.who !== 'enemy' || ctrlOf(o) !== sid) && (e.named ? def(o.x).n === e.named : (def(o.x).tr || []).includes('Vehicle')) && (!e.trs.length || e.trs.some(t => (def(o.x).tr || []).includes(t))) && (!e.noPilot || canPilot(o.iid))).map(o => o.iid);
   if (e.k === 'noab') return allCards().filter(o => ['ground', 'space'].includes(o.x.z) && !(e.excl || []).includes(o.iid) && (!/friendly/.test(e.w || '') || ctrlOf(o) === sid) && (!/enemy/.test(e.w || '') || ctrlOf(o) !== sid)).map(o => o.iid);
   if (e.k === 'kwxp') return allCards().filter(o => ['ground', 'space'].includes(o.x.z) && kwCount(o.iid) > (o.x.xp || 0)).map(o => o.iid);
   if (/\bdefub\b/.test(e.w || '')) { const P = GAME.meta.patk; const tx = P && inst(P.t); const out = tx && ['ground', 'space'].includes(tx.z) ? [P.t] : []; return [...out, ...live().map(o => baseOf(o)).filter(Boolean)]; }
@@ -1258,6 +1259,7 @@ function fxTargets(e, sid, src, ctx) {
   }).map(o => o.iid));
 }
 function fxLabel(e) {
+  if (e.k === 'selfpilot') return `Attach to ${e.named || (e.who === 'enemy' ? 'an enemy ' : e.who === 'friendly' ? 'a friendly ' : 'a ') + (e.trs.length ? e.trs.join(' or ') : 'Vehicle') + ' unit'}`;
   if (e.k === 'noab') return `${e.n > 1 ? 'Up to ' + e.n + ' units lose' : 'Loses'} all abilities for this ${e.until}`; if (e.k === 'xact') return 'Take an extra action'; if (e.k === 'payorret') return `Pay ${e.n} or return it to hand`;
   if (e.k === 'oppmay') return `Each opponent may heal ${e.heal} from their base`; if (e.k === 'omayask') return 'Heal your base?';
   if (e.k === 'hammer') return `+${e.ap}/+0 for this attack, then defeat this unit`;
@@ -1298,6 +1300,11 @@ function applyFx2(sid, e, t, srcName, src) {
   if (e.ref && !t) t = e.refT;
   const tz = t && !Array.isArray(t) && inst(t) ? inst(t).z : null;
   switch (e.k) {
+    case 'selfpilot': { if (!t) break; const A = e.srcCtl || sid, x = inst(src); if (!x) break;
+      if (e.lead && x.z === 'leader') deployLeaderPilot(src, t, isBot(A)); else if (!moveUpgrade(src, t)) { log(`${srcName}: couldn't attach to ${cname(t)}`); break; }
+      if (e.named) { const g = String(def(inst(src)).tx || '').match(/Attached unit gets \+(\d+)\/\+(\d+)/); setCard(src, { pil: false, ...(g ? { mp: +g[1], mh: +g[2] } : {}) }); }
+      if (e.take) { const owner = t.split('-')[0]; setCard(t, { ctrl: owner === A ? null : A }); log(`${srcName}: ${seatName(A)} takes control of ${cname(t)}`); }
+      announce(`${srcName}: attached to ${cname(t)}`, [t]); break; }
     case 'noab': { if (!t) break; const x = inst(t); if (!x) break; setCard(t, { noab: { until: e.until, r: GAME.meta.round, k: phaseKey() } }); log(`${srcName}: ${cname(t)} loses all abilities for this ${e.until}`);
       if (e.defLe != null) { if ((def(inst(t)).c || 0) <= e.defLe) { log(`${srcName}: it costs ${e.defLe} or less, so it's defeated`); defeat(t); } }
       if (e.n > 1) { fire([{ src, n: srcName, lab: `${e.n - 1} more`, body: `You may choose ${e.w}unit. It loses all abilities for this ${e.until}.`, fx: { ...e, n: e.n - 1, excl: [...(e.excl || []), t] } }], sid); } break; }
@@ -1437,6 +1444,9 @@ function omayNext(id) { const q = GAME.meta.omay?.[id]; if (!q) return;
   announce(`${q.n}: ${q.yes.length} opponent${q.yes.length > 1 ? 's' : ''} healed (${q.yes.map(seatName).join(', ')}). ${seatName(q.A)} gives ${q.xp} Experience tokens to a unit ${q.yes.length > 1 ? q.yes.length + ' times' : ''}.`);
   fire(q.yes.map((o, j) => ({ src: q.src, n: q.n, lab: q.yes.length > 1 ? `Experience (${j + 1} of ${q.yes.length})` : 'Experience', body: `Give ${q.xp} Experience tokens to a unit.` })), q.A); }
 function readExtra(body) { let m;
+  if ((m = body.match(/^\s*(you may )?(?:If this card is a unit, )?(Flip this leader and attach (?:him|her|it)|attach (?:this unit|it|him|her)|Attach this upgrade) (?:as an upgrade )?to (a friendly |an enemy |a |an )?((?:Fighter or Transport |Vehicle )?unit|The Ghost)( without a Pilot on it)?\.?(\s*Take control of that unit\.?)?/i))) {
+    const who = /friendly/i.test(m[3] || '') ? 'friendly' : /enemy/i.test(m[3] || '') ? 'enemy' : 'any';
+    return { k: 'selfpilot', txt: m[0].trim(), may: !!m[1], lead: /^Flip/i.test(m[2]), who, trs: /Fighter or Transport/i.test(m[4]) ? ['Fighter', 'Transport'] : [], named: /The Ghost/i.test(m[4]) ? 'The Ghost' : null, noPilot: !!m[5], take: !!m[6], pre: '', rest: body.slice(m.index + m[0].length) }; }
   if ((m = body.match(/^\s*(?:Choose )?(an? |up to (\d+) )?((?:friendly |enemy )?)units?\.?\s*(?:It|Those units)? ?loses? all abilities for this (round|phase)\.?(?:\s*If it costs (\d+) or less, defeat it\.?)?/i)) && /loses? all abilities/i.test(m[0])) return { k: 'noab', txt: m[0].trim(), w: m[3] || '', n: m[2] ? +m[2] : 1, until: m[4].toLowerCase(), defLe: m[5] ? +m[5] : null, pre: '', rest: body.slice(m.index + m[0].length) };
   if ((m = body.match(/^\s*Take an extra action after this one\.?/i))) return { k: 'xact', txt: m[0].trim(), pre: '', rest: body.slice(m.index + m[0].length) };
   if ((m = body.match(/^\s*(?:In player order, )?each opponent may heal (\d+) damage from their base\.\s*For each player that does, give (\d+) Experience tokens? to a unit\.?/i))) return { k: 'oppmay', heal: +m[1], xp: +m[2], txt: m[0].trim(), pre: '', rest: body.slice(m.index + m[0].length) };
