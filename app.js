@@ -2297,7 +2297,11 @@ function aiAsk2(e) {
   if (e.type === 'oppchoose') { const A = e.A; const v1 = Math.min(6, resCount(A).all - resCount(A).ready) * 0.6 + (zoneList(A, 'hand').length ? 0.5 : 0); const ex = ctlUnits(A).filter(u => u.x.ex); const best = ex.reduce((b, u) => Math.max(b, stats(u.iid).p + (hasTraitW(def(u.x), 'Wookiee') ? 4 : 0)), 0); return v1 <= best; }
   if (e.type === 'worseplay') return true;
   return false; }
+function lplayList(sid) { const k = phaseKey(); return Object.entries(GAME?.meta?.lplay || {}).filter(([, q]) => q && q.A === sid && q.k === k && inst(q.card)?.z === 'discard'); }
+function lplayCost(q) { const d = def(inst(q.card)); return q.type === 'boga' ? Math.max(0, costOf(q.A, d, q.card) - (q.disc || 0)) : (d.c || 0); }
+function useLplay(id) { const q = GAME.meta.lplay?.[id]; if (!q || q.k !== phaseKey() || inst(q.card)?.z !== 'discard') { toast('That play has expired'); return; } if (GAME.meta.phase !== 'action') { toast('Only in the action phase'); return; } if (readyRes(q.A).length < lplayCost(q)) { toast(`Needs ${lplayCost(q)} ready resources`); return; } mp({ lplay: { [id]: null } }); resolveAsk2({ ...q, later: true }, true, q.sn, q.src); }
 function resolveAsk2(e, yes, sn, src) {
+  if ((e.type === 'talzin' || e.type === 'boga') && !yes && !e.later && inst(e.card)?.z === 'discard') { mp({ lplay: { ['l' + rid(5)]: { type: e.type, A: e.A, card: e.card, disc: e.disc || 0, k: phaseKey(), sn, src } } }); log(`${sn}: ${seatName(e.A)} may still play ${cname(e.card)} from the discard pile this phase`); return; }
   if (e.type === 'keeper') { if (!yes) return; for (const i of e.ids) if (inst(i)?.z === 'hand') moveTo(i, 'discard'); applyFx2(e.A, { k: 'atkmod', ap: e.n, ow: true }, null, sn, src); return; }
   if (e.type === 'talzin') { const c = e.card; if (!yes || inst(c)?.z !== 'discard') return; const d = def(inst(c)); const cost = d.c || 0; if (readyRes(e.A).length < cost) { log(`${sn}: not enough resources`); return; } payRes(e.A, cost); playForeign(e.A, c, sn); return; }
   if (e.type === 'boga') { const c = e.card; if (!yes || inst(c)?.z !== 'discard') return; const cost = Math.max(0, costOf(e.A, def(inst(c)), c) - e.disc); if (readyRes(e.A).length < cost) { log(`${sn}: not enough resources`); return; } payRes(e.A, cost); playForeign(e.A, c, sn); return; }
@@ -3051,7 +3055,8 @@ function moves(sid) {
 }
 // which action abilities are worth using (only ones the bot can pay for and resolve on its own)
 function aiActionMoves(sid, ready) {
-  const out = [], holders = allCards().filter(o => ['ground', 'space', 'leader', 'base'].includes(o.x.z) && !(o.x.z === 'leader' && o.x.side === 'U') && (ctrlOf(o) === sid || /Any player may use this ability/i.test(def(o.x).tx || '')));
+  const out = []; for (const [lid, q] of lplayList(sid)) { const c = lplayCost(q); if (c <= ready && GAME.meta.phase === 'action') out.push({ kind: 'lplay', l: lid, iid: q.card, v: 1 + (def(inst(q.card)).c || 0) * 0.8 - c * 0.3 }); } const _o = out;
+  const holders = allCards().filter(o => ['ground', 'space', 'leader', 'base'].includes(o.x.z) && !(o.x.z === 'leader' && o.x.side === 'U') && (ctrlOf(o) === sid || /Any player may use this ability/i.test(def(o.x).tx || '')));
   for (const o of holders) for (const a of actionsOf(o.iid)) { if (ctrlOf(o) !== sid && !a.any) continue; if (a.any && ctrlOf(o) === sid) continue;
     if (a.manual.length || a.defeatSelf || actionBlock(sid, a) || a.res > ready) continue;
     let ab = a.body; if (/^If /i.test(ab)) { const cd = applyConditions(ab, sid, a.src); if (cd.none || /^If /i.test(cd.body) || !cd.body) continue; ab = cd.body; } const e = readFx(ab.replace(/^You may /i, '')); if (!e) continue; if (e.nfn === 'drawn') e.n = drawnThisPhase(sid);
@@ -3101,6 +3106,7 @@ function aiExec(sid, best) {
     doAttack(sid, best.a, best.t, best.sim);
   } else if (best.kind === 'deploy') { deployLeader(best.iid); aiPlots(sid); }
   else if (best.kind === 'action') { useAction(best.h, best.n, sid); }
+  else if (best.kind === 'lplay') { useLplay(best.l); }
   else if (best.kind === 'ldpilot') { pay(best.cost); deployLeaderPilot(best.iid, best.t, true); }
   if (best.from) { if (best.from === 'smuggle') { fireFor(best.iid, 'When played using Smuggle', sid); watch(l => l === 'when you play a card using smuggle', sid); } watch(l => l === 'when you play a card from your resources', sid); }
 }
@@ -3172,7 +3178,7 @@ function aiTick() {
   AI.timer = setTimeout(() => { AI.timer = 0; if (!GAME || AI.paused) return; const mm = GAME.meta; if (mm.phase !== m.phase || (mm.phase === 'action' && mm.active !== sid)) return aiTick(); withSeat(sid, job); aiTick(); }, ls.get('ts-aispeed', 900));
 }
 
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { ctlUnits, noabOn, aiNameCard, applyNamed, namedBlock, allNames, costOf, resolveAsk2,  aiAsk2, readyRes, actionsOf, useAction, trigFx, pickDone, aiSetup, aiTick, evalCond, fireFor, render, countOf, startIndirect, aiIndirect, get AIS() { return AI; }, isBot, whileOk, readFx, costCond, costPer, discInfo, openWins, readDiscWin, runEop, bountyOf, entersReady, regroupReady, readRiders, applyRiders, afterAttack, condKw, iidOf, hasKw, createToken,  penalty, readyRes, hmenuFor, markActed, get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, homeArena, arenaBlock, aiAct, aiExec, aiPlots, moves, withSeat, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { useLplay, lplayList, aiActionMoves, ctlUnits, noabOn, aiNameCard, applyNamed, namedBlock, allNames, costOf, resolveAsk2,  aiAsk2, readyRes, actionsOf, useAction, trigFx, pickDone, aiSetup, aiTick, evalCond, fireFor, render, countOf, startIndirect, aiIndirect, get AIS() { return AI; }, isBot, whileOk, readFx, costCond, costPer, discInfo, openWins, readDiscWin, runEop, bountyOf, entersReady, regroupReady, readRiders, applyRiders, afterAttack, condKw, iidOf, hasKw, createToken,  penalty, readyRes, hmenuFor, markActed, get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, homeArena, arenaBlock, aiAct, aiExec, aiPlots, moves, withSeat, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
 
 // ---------- views ----------
 let VIEW = 'play';
@@ -3489,6 +3495,7 @@ function detailHTML() {
   if (x.z === 'resource') for (const o of resPlays(iid)) a.push(`<button class="sm pri" data-act="resplay" data-m="${o.mode}">▶ Play with ${esc(o.label)} (${o.cost})</button>`);
   const ha = homeArena(x), toArena = ha ? [B('to-' + ha, `Play to ${ha}`)] : [];
   if (x.z === 'resource') a.push(B('exh', x.ex ? 'Ready' : 'Exhaust'), B('to-hand', 'To hand (Smuggle)'), B('to-discard', 'Discard'), ...toArena);
+  if (x.z === 'discard') { const vw = GAME.local ? GAME.meta.active : GAME.view; for (const [lid, q] of Object.entries(GAME.meta?.lplay || {})) if (q && q.card === iid && q.A === vw && q.k === phaseKey()) a.push(`<button class="sm pri" data-act="lplay" data-l="${esc(lid)}">▶ Play (${esc(q.sn)}, ${lplayCost(q)})</button>`); }
   if (x.z === 'discard') a.push(B('to-hand', 'To hand'), B('to-deck', 'Top of deck'), B('to-deckb', 'Bottom of deck'), ...toArena, B('to-resource', 'Resource'));
   if (x.z === 'deck') a.push(B('to-hand', 'To hand'), B('to-discard', 'Discard'), ...toArena, B('to-resource', 'Resource'), B('to-deckb', 'Bottom of deck'));
   if (['ground', 'space', 'leader', 'base', 'up'].includes(x.z) && GAME.meta?.status === 'playing') {
@@ -3696,7 +3703,7 @@ function clickCard(iid, el) {
   if (VIEW === 'table' && GAME.meta?.status === 'playing' && openCMenu(iid, el)) return;
   UI.sel = UI.sel === iid ? null : iid; schedule();
 }
-const BLOCKED = ['useact', 'endturn', 'pass', 'counter', 'play', 'attack', 'pilot', 'ldpilot', 'deploy', 'rgdraw', 'rgready', 'm-resolve'];
+const BLOCKED = ['lplay', 'useact', 'endturn', 'pass', 'counter', 'play', 'attack', 'pilot', 'ldpilot', 'deploy', 'rgdraw', 'rgready', 'm-resolve'];
 async function handle(a, el, e) {
   const v = GAME?.view, iid = el.dataset.i || UI.sel;
   if (GAME?.meta && BLOCKED.includes(a) && (pendingTrigs().length || GAME.meta.patk)) { const tr = pendingTrigs()[0]; toast(tr ? `Resolve ⚡ ${tr.n} (${tr.lab}) first` : 'Finish the current attack first'); return; }
@@ -3753,6 +3760,7 @@ async function handle(a, el, e) {
     case 'fillbots': { (async () => { for (const s of SEATS.filter(x => !GAME.meta.seats[x])) await addBot(s, $('#bd-' + s)?.value || SAMPLES[0]?.id); })(); return; }
     case 'rmbot': { const s = el.dataset.s; const nm = seatName(s); mp({ seats: { [s]: null } }); log(`${nm} leaves the table`); return; }
     case 'undo': if (!GAME.store.undo()) toast('Nothing to undo'); return;
+    case 'lplay': { const l = el.dataset.l; UI.sel = null; return act(() => useLplay(l)); }
     case 'resplay': { const m = el.dataset.m; UI.sel = null; return act(() => playFromRes(iid, m)); }
     case 'cancelmode': if (UI.mode?.kind === 'attack') clearSupport(UI.mode.iid); UI.mode = null; return schedule();
     case 'mull': return act(() => mulligan(v));
