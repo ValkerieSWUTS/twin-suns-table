@@ -119,6 +119,9 @@ def sw_text(t):
     t = t.replace('\r', '')
     t = re.sub(r'\{p-epic-action\}[\s\S]*?\{/p\}', '', t)        # official text leaves the deploy line out
     t = re.sub(r'\{li\}', '\n• ', t)
+    t = re.sub(r'\{p-[a-z-]+\}', '', t)                         # {p-keyword-border-shaded} etc.
+    t = re.sub(r'\{(?:power|hp):([+-]?\d+)\}', r'\1', t)            # {power:+2}/{hp:+0} -> +2/+0, {power:10} -> 10
+    t = re.sub(r'\{([a-z][a-z \'-]*[a-z])\}', lambda m: m.group(0) if m.group(1) in ('unique', 'exhaust', 'aggression', 'command', 'cunning', 'vigilance', 'heroism', 'villainy') or ' ' not in m.group(1) else m.group(1).title(), t)
     t = re.sub(r'\{/?(?:p|b|i|u|ul|ol|li|br)\}', lambda m: '\n' if m.group(0) == '{/p}' else '', t)
     t = re.sub(r'\{powerplus:(-?\d+)\}', lambda m: ('+' if int(m.group(1)) >= 0 else '') + m.group(1), t)
     t = re.sub(r'\{hpplus:(-?\d+)\}', lambda m: ('+' if int(m.group(1)) >= 0 else '') + m.group(1), t)
@@ -139,7 +142,7 @@ def sw_text(t):
     return t.strip()
 
 KEYWORDS = ['Sentinel', 'Raid', 'Overwhelm', 'Restore', 'Ambush', 'Saboteur', 'Hidden', 'Shielded', 'Grit', 'Piloting', 'Smuggle',
-            'Bounty', 'Plot', 'Support', 'Exploit', 'Coordinate', 'Fortify']
+            'Bounty', 'Plot', 'Support', 'Exploit', 'Coordinate', 'Fortify', 'Bolster']
 def kw_of(*texts):
     out = []
     for t in texts:

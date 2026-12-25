@@ -1,0 +1,52 @@
+const out=[]; T.GAME.meta.seats.s1.bot=1; T.GAME.meta.seats.s0.bot=1; T.GAME.meta.ai='hard'; const X=i=>T.inst(i);
+const RT=async()=>{ for (let g=0; g<10; g++) { await W(250); const ts=T.pendingTrigs(); const pk=T.GAME.meta.cpick; if(pk){ const s=T.zAiPick(pk); T.pickDone(pk, s||[]); await W(350); continue; } if(!ts.length) break; const t=ts[0]; T.clearTrig(t.id); T.aiResolveTrig(t); await W(400); } };
+const GO=async(name,src,body,lab='Test',sid='s0')=>{ T.fire([{src,n:name,lab,body}],sid); await W(300); await RT(); };
+const ok=(c,m)=>(c?'ok ':'FAIL ')+m; const R0=()=>{ for (const s of ['s0','s1']) for (const z of ['ground','space','discard','hand']) for (const i of T.zoneList(s,z)) T.sp(s,{cards:{[i]:{...X(i),z:'gone'}}}); };
+const card=(n,s)=>C.find(c=>c.n===n&&(!s||c.s===s)); const BM=F('Battlefield Marine'), WA=F('Wampa'); RES('s0',10); T.mp({active:'s0',phase:'action'});
+const JEDI=C.find(c=>(c.tr||[]).includes('Jedi')&&c.t==='Unit'&&!c.pv); const tb=(c,lab)=>T.abilitiesOf(c.tx).find(a=>a.labs.some(l=>l===lab)).body;
+// 1 Luke inherit Jedi -> defeat a non-leader unit
+R0(); const LK=card('Luke Skywalker','Like My Father Before Me'); PUT('s0','s0-lk',LK,'ground'); PUT('s0','s0-j1',JEDI,'discard'); PUT('s1','s1-e1',WA,'ground');
+await GO(LK.n,'s0-lk',tb(LK,'When Played'),'When Played'); out.push(ok(X('s0-j1').z==='gone'&&X('s1-e1').z==='discard','Luke: inherits Jedi (purged) and defeats the enemy unit'));
+// 2 no Jedi in discard -> nothing
+R0(); PUT('s0','s0-lk',LK,'ground'); PUT('s1','s1-e1',WA,'ground'); await GO(LK.n,'s0-lk',tb(LK,'When Played'),'When Played'); out.push(ok(X('s1-e1').z==='ground','Luke: no Jedi to inherit, so nothing is defeated'));
+// 3 Rey When Deployed uses the inherited card's When Played
+R0(); const REY=card('Rey','All The Jedi'); const AN=card('Anakin Skywalker','You Were Right About Me'); PUT('s0','s0-ry',{...BM,id:REY.id},'ground'); PUT('s0','s0-an',AN,'discard'); PUT('s0','s0-f1',BM,'ground');
+const RB=T.abilitiesOf(REY.b.tx).find(a=>a.labs.includes('When Deployed')).body; await GO('Rey','s0-ry',RB,'When Deployed'); out.push(ok(X('s0-an').z==='gone'&&((X('s0-f1').sh||0)+(X('s0-ry').sh||0))>=1,'Rey: inherits a Jedi and uses its When Played (Shield given)'));
+const RA=T.abilitiesOf(REY.b.tx).find(a=>a.labs.includes('On Attack')); out.push(ok(RA&&/uses the "On Attack"/.test(RA.body),'Rey: On Attack text read whole'));
+// 4 Shu Mai: inherit any number, ready that many resources
+R0(); const SH=card('Shu Mai','Commerce Guild Presidente'); const SEP=C.filter(c=>(c.tr||[]).includes('Separatist')&&c.t==='Unit'&&!c.pv); PUT('s0','s0-sh',SH,'ground'); PUT('s0','s0-p1',SEP[0],'discard'); PUT('s0','s0-p2',SEP[1],'discard');
+for (const i of T.zoneList('s0','resource').slice(0,2)) T.setCard(i,{ex:true}); const ex0=T.zoneList('s0','resource').filter(i=>X(i).ex).length;
+await GO('Shu Mai','s0-sh',tb(SH,'On Attack'),'On Attack'); const ex1=T.zoneList('s0','resource').filter(i=>X(i).ex).length; out.push(ok(X('s0-p1').z==='gone'&&X('s0-p2').z==='gone'&&ex1===ex0-2,`Shu Mai: inherits 2 Separatist, readies 2 resources (${ex0}->${ex1})`));
+// 5 Thrawn's Legionnaire: When Defeated, inherit another Trooper -> back to hand
+R0(); const TL=card("Thrawn's Legionnaire"); const TRP=C.find(c=>(c.tr||[]).includes('Trooper')&&c.t==='Unit'&&!c.pv&&c.n!==TL.n); PUT('s0','s0-tl',TL,'discard'); PUT('s0','s0-t2',TRP,'discard');
+await GO(TL.n,'s0-tl',tb(TL,'When Defeated'),'When Defeated'); out.push(ok(X('s0-tl').z==='hand'&&X('s0-t2').z==='gone','Thrawn\'s Legionnaire: purges another Trooper and returns to hand'));
+R0(); PUT('s0','s0-tl',TL,'discard'); await GO(TL.n,'s0-tl',tb(TL,'When Defeated'),'When Defeated'); out.push(ok(X('s0-tl').z==='discard','Thrawn\'s Legionnaire: cannot purge itself'));
+// 6 Osha: When Attack or Defense Ends timing, purge from an opponent's discard
+R0(); const OS=card('Osha','Reluctant Detective'); PUT('s0','s0-os',OS,'ground'); PUT('s1','s1-d1',WA,'discard'); PUT('s0','s0-d2',BM,'discard');
+out.push(ok(T.timedAbilities('s0-os','When Defense Ends').length===1&&T.timedAbilities('s0-os','When Attack Ends').length===1,'Osha: fires on attack end and defense end'));
+T.fireFor('s0-os','When Defense Ends','s0'); await W(300); await RT(); out.push(ok(X('s1-d1').z==='gone'&&X('s0-d2').z==='discard'&&X('s0-os').xp===1,'Osha: bot purges the opponent\'s card and gets an Experience'));
+// 7 Bolster: Ozzel defeats himself when a unit enters, gives 1 XP, then exhausts an enemy
+R0(); const OZ=card('Admiral Ozzel','In The Hot Seat'); PUT('s0','s0-oz',OZ,'ground'); PUT('s1','s1-e2',WA,'ground'); PUT('s0','s0-nu',BM,'hand'); T.moveTo('s0-nu','ground'); await W(400); await RT(); await W(300); await RT();
+out.push(ok(X('s0-oz').z==='discard'&&X('s0-nu').xp===1,'Bolster 1: Ozzel is defeated and the entering unit gets 1 Experience')); out.push(ok(X('s1-e2').ex===true,'Ozzel When Defeated: exhausts an enemy unit'));
+R0(); const LS=card('Luke Skywalker','See You Around, Kid'); PUT('s0','s0-ls',LS,'ground'); PUT('s0','s0-n2',BM,'hand'); T.moveTo('s0-n2','ground'); await W(400); await RT(); out.push(ok(X('s0-ls').z==='discard'&&X('s0-n2').xp===2,'Bolster 2: Luke (defeats himself at regroup anyway) gives 2 Experience'));
+// 8 Rose Tico: next opponent event loses abilities
+R0(); const RO=card('Rose Tico','I Saved You, Dummy'); PUT('s0','s0-ro',RO,'ground'); await GO('Rose','s0-ro',tb(RO,'When Played'),'When Played');
+const EV=card('I Want Proof, Not Leads'); PUT('s1','s1-ev',EV,'hand'); const h0=T.zoneList('s1','hand').length; T.playForeign('s1','s1-ev','test',0); await W(400); await RT(); const h1=T.zoneList('s1','hand').length; out.push(ok(h1===h0-1&&/loses all abilities/.test(LOG(6).join(' ')),`Rose Tico: the opponent's event (${EV?.n}) loses its abilities`));
+PUT('s1','s1-ev2',EV,'hand'); const h2=T.zoneList('s1','hand').length; T.playForeign('s1','s1-ev2','test',0); await W(400); await RT(); out.push(ok(!/loses all abilities/.test(LOG(4).join(' '))&&/draws 2/.test(LOG(6).join(' ')),'Rose Tico: only the next event'));
+// 9 Bash
+R0(); const BA=card('Bash'); PUT('s0','s0-b1',WA,'ground'); PUT('s1','s1-b2',WA,'ground'); await GO('Bash','s0-bs',BA.tx,'Event'); out.push(ok(X('s1-b2').z==='discard'||(X('s1-b2').d||0)>=4,'Bash: friendly unit deals its remaining HP to an enemy in its arena'));
+// 10 Kylo Ren's Lightsaber defends with remaining HP
+R0(); const KL=card("Kylo Ren's Lightsaber",'Watch Your Fingers'); PUT('s1','s1-kd',WA,'ground'); PUT('s1','s1-ku',KL,'up',{at:'s1-kd'}); out.push(ok(T.hpdDef('s1-kd'),'Kylo Ren\'s Lightsaber: defender may use remaining HP'));
+// 11 Coven Enclave / Albrekh / Aayla parse kinds
+const kinds=['Give a friendly unit Raid 3 or Overwhelm for this phase.','The next Jedi unit you play this phase enters play ready.','The next copy of that card you play this phase costs {cost_2} less.','Choose one: Either deal 5 damage to an enemy unit or deal 2 damage to each enemy unit.','Heal up to 5 damage from among friendly units.','Attack with a unit. For this attack, it deals combat damage equal to its remaining HP instead of its power.'].map(b=>{const e=T.readFx(b); return e&&e.k;}); out.push(ok(kinds.every(Boolean)&&kinds[5]==='attackwith','parses: '+kinds.join(',')));
+// 12 Aayla: next Jedi enters ready
+R0(); for (const i of T.zoneList('s0','resource')) T.setCard(i,{ex:false}); const AY=card('Aayla Secura','Let It Guide You'); PUT('s0','s0-ay',AY,'ground'); await GO('Aayla','s0-ay',tb(AY,'On Attack'),'On Attack'); PUT('s0','s0-jj',JEDI,'hand'); T.playCard('s0-jj'); await W(500); await RT(); out.push(ok(['ground','space'].includes(X('s0-jj').z)&&X('s0-jj').ex===false,'Aayla: next Jedi enters play ready'));
+// 13 Adi Gallia picks a keyword
+R0(); const AD=card('Adi Gallia','Rise'); PUT('s0','s0-ad',AD,'ground'); PUT('s0','s0-a2',BM,'ground'); await GO('Adi','s0-ad',tb(AD,'When Played'),'When Played'); out.push(ok(/chooses (Raid 3|Overwhelm)/.test(LOG(30).join(' ')),'Adi Gallia: chooses Raid 3 or Overwhelm'));
+// 14 human player gets the inherit prompt (may decline)
+R0(); T.GAME.meta.seats.s0.bot=0; PUT('s0','s0-lk',LK,'ground'); PUT('s0','s0-j1',JEDI,'discard'); PUT('s1','s1-e1',WA,'ground'); T.fire([{src:'s0-lk',n:LK.n,lab:'When Played',body:tb(LK,'When Played')}],'s0'); await W(300);
+{ const t=T.pendingTrigs()[0]; if (t) { T.clearTrig(t.id); T.applyFx2('s0',T.trigFx(t),null,LK.n,'s0-lk'); await W(300); } const pk=T.GAME.meta.cpick; out.push(ok(pk&&pk.op==='inherit'&&pk.may&&pk.ids.includes('s0-j1'),'human: inherit asks which Jedi card to purge (optional)')); if (pk) { T.pickDone(pk,[]); await W(300); } out.push(ok(X('s0-j1').z==='discard'&&X('s1-e1').z==='ground','human: declining inherit skips the rest')); }
+T.GAME.meta.seats.s0.bot=1;
+// 15 Kylo Ren leader side: attacking unit deals damage equal to remaining HP
+R0(); const KY=card('Kylo Ren','Force Majeure'); PUT('s0','s0-ky',KY,'leader'); for (const i of T.zoneList('s0','resource')) T.setCard(i,{ex:false}); T.deployLeader('s0-ky'); await W(400); await RT(); out.push(ok(T.hpdAtk('s0-x','s0'),'Kylo Ren deployed: friendly attackers may use remaining HP'));
+return out.join('\n');
