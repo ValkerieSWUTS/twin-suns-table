@@ -49,6 +49,18 @@ Every ability of every card must read as `ok`. For each card in the gaps report:
    passes. Where a choice is needed, the human player is prompted, and a bot decides with the AI based on the
    best result for the board at that time. Then the next steps run automatically.
 3. Write a test `tNN.txt` + `tNN.js` (copy the newest one) for the new cards, then re-run the audit.
+4. Run the behaviour play-test: it plays every ability on a set board and checks that something visibly happened.
+   The audit only checks that the text parses; the play-test catches abilities that parse but do nothing.
+
+```bash
+bash /home/user/twin-suns-table/dev/playtest.sh      # ~7 min; prints counts per category
+python3 /root/pt/show.py silent                      # also: logged-nochange, notauto, error
+```
+
+   Compare the counts with the last run (RUNBOOK notes below). New "silent", "logged-nochange" or "error" entries
+   need a look. A wording only one card uses goes in the per-card fix list (`CARD_FIX` in app.js: the sentence
+   it rewrites, and the wording or `card fix: <name>` handler in `CFIX` that replaces it), with a check in t80.
+   Lasting effects all end through `lastOn` / `cantReady` (phase, round, attack, source, permanent); t81 checks them.
 
 ## 4. Test
 
@@ -78,3 +90,7 @@ bash /home/user/twin-suns-table/dev/bots.sh bYYYYMM        # 24 bot games: want 
   PDF host is blocked from the cloud sessions).
 - `TSURL=http://127.0.0.1:8124 node /root/tools/h.js ...` points the harness at a second server, e.g. a copy of
   the build being tested.
+- Play-test baseline (2026-12-25, after the Force Table follow-up): see the latest counts in the release commit message.
+  Known test-only results: Palpatine "Playing Both Sides" (no unit side to place), and abilities that need an
+  "it" from an earlier step (Quinlan Vos, Tactical Droid Commander, Tobias Beckett, Lux Bonteri, Sloane).
+

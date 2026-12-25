@@ -1,0 +1,23 @@
+const A = await fetch('/pt-list.json').then(r=>r.json());
+const TIM=['When Captured','When Played','On Attack','When Defeated','When Attack Ends','When Deployed','On Defense','When deployed as an upgrade','When played as an upgrade','When played as a unit','Event','Action','When played using Smuggle','When Defense Ends','When Attack or Defense Ends'];
+const V=ar=>C.find(c=>c.t==='Unit'&&!c.tx&&(c.ar||[]).includes(ar));
+const pick=(p)=>C.find(p);
+const FU=pick(c=>c.t==='Unit'&&(c.tr||[]).length>=2&&c.c<=3&&(c.ar||[]).includes('Ground'));
+PUT('s0','s0-a',V('Ground'),'ground'); PUT('s0','s0-b',FU,'ground'); PUT('s1','s1-a',V('Ground'),'ground'); PUT('s1','s1-b',V('Space'),'space');
+PUT('s0','s0-h',FU,'hand'); PUT('s0','s0-r',FU,'resource');
+const labs=new Map(); for (const a of A) for (const l of a.lab.split('/')) if (!TIM.includes(l)) { if(!labs.has(l)) labs.set(l,[]); labs.get(l).push(a.n); }
+const b0=T.baseOf('s0'), b1=T.baseOf('s1');
+const units=['s0-a','s0-b','s1-a','s1-b'];
+const evs=[];
+for (const u of units) { evs.push({t:'play',who:u.slice(0,2),u,kind:'unit'}); evs.push({t:'enter',u}); evs.push({t:'ready',u}); evs.push({t:'atkend',a:u,tg:u.startsWith('s0')?'s1-a':'s0-a',dfd:true});
+  for (const tg of [b0,b1,'s0-a','s1-a','s0-src']) evs.push({t:'atk',a:u,tg}); }
+for (const tg of ['s0-a','s1-a','s0-src',b0,b1]) for (const combat of [true,false]) for (const dl of ['s0-a','s1-a','s0-src']) evs.push({t:'dmg',u:tg,n:4,combat,dealer:dl,by:dl.slice(0,2)});
+for (const w of ['s0','s1']) { evs.push({t:'draw',who:w,n:1}); evs.push({t:'disc',who:w,from:'hand',u:'s0-h'}); evs.push({t:'disc',who:w,from:'deck',u:'s0-h'}); evs.push({t:'init',who:w}); evs.push({t:'deploy',who:w,u:w==='s0'?'s0-a':'s1-a'}); evs.push({t:'res',who:w,u:'s0-r'}); evs.push({t:'rgready',who:w}); }
+evs.push({t:'attach',up:'s0-up',host:'s0-src'}); evs.push({t:'ready',u:'s0-src'}); evs.push({t:'atkend',a:'s0-src',tg:'s1-a',dfd:true}); evs.push({t:'play',who:'s0',u:'s0-up',kind:'upgrade'}); evs.push({t:'attach',up:'s0-src',host:'s0-a'});
+T.setEvParse(true); const out=[];
+for (const [l,ns] of labs) { const L=T.evNorm(l); let old=false; try{ old=!!(T.evMatch && (()=>{ return false; })()); }catch(e){}
+  const c=C.find(x=>x.n===ns[0]); PUT('s0','s0-src',c,c.t==='Upgrade'?'up':(c.t==='Leader'?'leader':((c.ar||['Ground'])[0].toLowerCase())),c.t==='Upgrade'?{at:'s0-a'}:{});
+  PUT('s0','s0-up',FU,'up',{at:'s0-src',pil:true});
+  let hits=0; for (const ev of evs) { try { if (T.evMatch(L,ev,'s0',{iid:'s0-src',x:T.inst('s0-src')})) hits++; } catch(e) { out.push({l,err:e.message}); break; } }
+  out.push({l,L,hits,cards:ns.slice(0,3)}); }
+return JSON.stringify(out);

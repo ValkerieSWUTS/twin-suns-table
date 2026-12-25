@@ -1,0 +1,40 @@
+// play-test: every ability from the audit list on a standard board; records what changed and flags parts with no result
+const LIST = await fetch('/pt-list.json').then(r=>r.json()); const START=__START__, END=Math.min(__END__, LIST.length);
+const errs=[]; window.addEventListener('error', e=>errs.push(String(e.message).slice(0,200)));
+const ce=console.error; console.error=(...a)=>{ errs.push(a.map(String).join(' ').slice(0,200)); ce(...a); };
+for (const s of ['s0','s1','s2']) { T.GAME.meta.seats[s].bot=1; } T.GAME.meta.ai='hard'; T.AIS.paused=true;
+const vanilla=(ar,p,h,tr)=>C.find(c=>c.t==='Unit'&&!c.tx&&(c.ar||[]).includes(ar)&&(p==null||c.p===p)&&(h==null||c.h===h)&&(!tr||(c.tr||[]).includes(tr)))||C.find(c=>c.t==='Unit'&&!c.tx&&(c.ar||[]).includes(ar));
+const G1=vanilla('Ground',3,null), G2=vanilla('Ground',null,null,'Force')||vanilla('Ground'), S1=vanilla('Space',null,null,'Fighter'), GE=vanilla('Ground',null,5)||vanilla('Ground'), SE=vanilla('Space');
+const EV=C.find(c=>c.t==='Event'&&c.c<=2), UP=C.find(c=>c.t==='Upgrade'&&c.c<=2&&/Attached unit gets/.test(c.tx||'')), U2=C.find(c=>c.t==='Unit'&&c.c===2), U5=C.find(c=>c.t==='Unit'&&c.c===5);
+const DK=C.filter(c=>c.t==='Unit'||c.t==='Event'||c.t==='Upgrade').filter((c,i)=>i%97===0).slice(0,12);
+const M0=JSON.parse(JSON.stringify(T.GAME.meta)); const S0={}; for (const [k,v] of Object.entries(T.GAME.seats)) { const o={...v}; delete o.cards; delete o.deck; S0[k]=JSON.parse(JSON.stringify(o)); } const board=()=>{ CLR(); { const p={}; for (const k of Object.keys(T.GAME.meta)) if (!(k in M0)) p[k]=null; for (const k of Object.keys(M0)) if (!['seats','log'].includes(k)) p[k]=M0[k]; T.mp(p); for (const [k,v] of Object.entries(T.GAME.seats)) { const q={}; for (const f of Object.keys(v)) if (!['cards','deck'].includes(f) && !(f in S0[k])) q[f]=null; Object.assign(q,S0[k]); T.sp(k,q); } } for (const s of ['s0','s1','s2']) { T.sp(s,{credits:0,force:s==='s0'}); const bb=T.baseOf(s); T.sp(s,{cards:{[bb]:{...T.inst(bb),d:6}}}); RES(s,s==='s0'?10:6); { const rs=Object.entries(T.GAME.seats[s].cards).filter(([,x])=>x.z==='resource').slice(0,3); const q={}; for (const [i,x] of rs) q[i]={...x,ex:true}; T.sp(s,{cards:q}); } DECK(s,DK); }
+  PUT('s0','s0-g1',G1,'ground',{d:1}); PUT('s0','s0-g2',G2,'ground',{d:1,ex:true}); PUT('s0','s0-s1',S1,'space');
+  PUT('s0','s0-h1',U2,'hand'); PUT('s0','s0-h2',EV,'hand'); PUT('s0','s0-h3',UP,'hand'); PUT('s0','s0-h4',U5,'hand'); PUT('s0','s0-x1',U2,'discard'); PUT('s0','s0-x2',EV,'discard'); PUT('s0','s0-x3',UP,'discard');
+  for (const s of ['s1','s2']) { PUT(s,s+'-g1',GE,'ground'); PUT(s,s+'-g2',G1,'ground',{d:1,ex:true}); PUT(s,s+'-s1',SE,'space'); PUT(s,s+'-h1',U2,'hand'); PUT(s,s+'-h2',EV,'hand'); PUT(s,s+'-x1',U2,'discard'); }
+  T.mp({active:'s0',phase:'action',round:2,acted:null,patk:null,cpick:null,cpq:[],ask:null,delay:null,disc:null}); };
+const SIG=()=>{ const o={}; for (const [s,st] of Object.entries(T.GAME.seats)) { for (const [i,x] of Object.entries(st.cards||{})) if (x && x.z!=='gone' || x?.pg) { const y={...x}; delete y.k; o[i]=JSON.stringify(Object.keys(y).sort().reduce((a,k)=>(y[k]!=null&&y[k]!==false&&y[k]!==0&&y[k]!==''?(a[k]=y[k],a):a),{})); }
+    o['#'+s]=[(st.deck||[]).length,st.credits||0,st.force?1:0].join('|'); }
+  const m=T.GAME.meta; for (const k of Object.keys(m)) if (!['actn','trig','ann','acts','plays','dph','ph','lastpa','log','cpq','active','acted','lgrp','lastAr'].includes(k)) o['@'+k]=JSON.stringify(m[k]||null).slice(0,300); return o; };
+const DIFF=(a,b)=>{ const out=[]; for (const k of new Set([...Object.keys(a),...Object.keys(b)])) if (a[k]!==b[k]) out.push(k+':'+(a[k]||'-')+' => '+(b[k]||'-')); return out; };
+const settle=async()=>{ for (let g=0; g<40; g++) { await W(120); const m=T.GAME.meta; const ts=T.pendingTrigs(); if (m.cpick) { const pk=m.cpick; let s=null; try{ s=T.zAiPick(pk); }catch(e){} try{ T.pickDone(pk, s||[]); }catch(e){ errs.push('pick '+e.message); T.mp({cpick:null,cpq:[]}); } continue; } if (ts.length) { const t=ts[0]; T.clearTrig(t.id); try{ T.aiResolveTrig(t); }catch(e){ errs.push('trig '+e.message); } continue; } if (m.ask) { try{ T.aiAsk2 && T.aiAsk2(m.ask); }catch(e){} if (T.GAME.meta.ask) T.mp({ask:null}); continue; } if (g>3) break; } };
+const out=[];
+for (let i=START; i<END; i++) { const a=LIST[i]; const c=C.find(x=>x.n===a.n&&(x.s||'')===(a.s||'')&&x.t===a.t); const rec={i,n:a.n,s:a.s,t:a.t,w:a.w,lab:a.lab,kinds:a.kinds,body:a.body.slice(0,200)}; if (c && a.body.length>=200) { const tx=String((a.w==='pilot'?c.ax:a.w==='unitside'?(c.b||{}).tx:c.tx)||'').replace(/\u00a0/g,' '); const hit=T.abilitiesOf(tx).find(x=>x.body.startsWith(a.body.slice(0,100))); if (hit) a.body=hit.body; else { const k=tx.indexOf(a.body.slice(0,100)); if (k>=0) a.body=tx.slice(k); } }
+  if (!c) { rec.flag='NOCARD'; out.push(rec); continue; }
+  try { board(); let src='s0-src';
+    if (a.t==='Unit') PUT('s0',src,c,(c.ar||['Ground'])[0].toLowerCase(), {ex:true});
+    if (a.t==='Unit'&&a.w==='pilot') { T.sp('s0',{cards:{[src]:{c:c.id,z:'up',at:'s0-s1',pil:true,k:T.nk()}}}); }
+    else if (a.t==='Upgrade') PUT('s0',src,c,'up',{at:'s0-g2'});
+    else if (a.t==='Event') PUT('s0',src,c,'discard');
+    else if (a.t==='Leader') { if (a.w==='unitside') PUT('s0',src,c,(((c.b||{}).ar||c.ar||['Ground'])[0]).toLowerCase(),{side:'U',ex:true}); else if (a.w==='pilot') T.sp('s0',{cards:{[src]:{c:c.id,z:'up',at:'s0-s1',side:'U',pil:true,k:T.nk()}}}); else PUT('s0',src,c,'leader',{side:'L'}); }
+    else if (a.t==='Base') { const b=T.baseOf('s0'); src=b; T.sp('s0',{cards:{[b]:{...T.inst(b),c:c.id}}}); }
+    const atkish=/On Attack|Attack Ends|On Defense|attacks/i.test(a.lab);
+    if (atkish) { const t2=(T.inst(src)?.z==='space'||a.w==='pilot')?'s1-s1':'s1-g1'; const at=a.w==='pilot'||a.t==='Upgrade'?(a.w==='pilot'?'s0-s1':'s0-g2'):src; T.mp({patk:/On Defense/.test(a.lab)?{a:'s1-g1',t:at,mod:{}}:{a:at,t:t2,mod:{}},lastpa:{a:at,t:t2}}); }
+    T.setCREF && T.setCREF('s1-g1');
+    await W(30); const L0=Date.now()-1; const b0=SIG(); const e0=errs.length;
+    T.fire([{src, n:c.n, lab:a.lab.split('/')[0], body:a.body}], 's0'); await settle();
+    if (atkish) T.mp({patk:null});
+    const b1=SIG(); const lg=Object.values(T.GAME.log?.e||{}).filter(e=>e[0]>=L0).sort((x,y)=>x[0]-y[0]).map(e=>e[2]);
+    rec.diff=DIFF(b0,b1).slice(0,25); rec.log=lg.slice(0,12).map(s=>s.slice(0,160)); rec.errs=errs.slice(e0); rec.st=T.GAME.meta.status+'/'+T.GAME.meta.phase+'/'+T.GAME.meta.active+'/'+Object.keys(T.GAME.log?.e||{}).length;
+  } catch(e) { rec.errs=[(rec.errs||[]).concat('THROW '+e.message)]; }
+  out.push(rec); }
+return JSON.stringify(out);

@@ -1,0 +1,53 @@
+// per-card fixes and follow-up sentences from the Force Table review play-test (2026-12-25)
+const out=[]; const ok=(n,v,x)=>out.push((v?'PASS ':'FAIL ')+n+(v?'':' '+JSON.stringify(x||'').slice(0,300)));
+const B=id=>C.find(c=>c.id===id); const N=(n,s)=>C.find(c=>c.n===n&&(!s||c.s===s)); const V=(ar,p)=>C.find(c=>c.t==='Unit'&&!c.tx&&(c.ar||[]).includes(ar)&&(p==null||c.p>=p));
+T.GAME.meta.seats.s0.bot=1; T.GAME.meta.seats.s1.bot=1; T.GAME.meta.ai='hard'; T.AIS.paused=true;
+const settle=async()=>{ for (let g=0; g<30; g++) { await W(120); const m=T.GAME.meta; if (m.cpick) { const pk=m.cpick; let s=null; try{ s=T.zAiPick(pk); }catch(e){} try{ T.pickDone(pk,s||[]); }catch(e){ T.mp({cpick:null,cpq:[]}); } continue; } const ts=T.pendingTrigs(); if (ts.length) { T.clearTrig(ts[0].id); try{ T.aiResolveTrig(ts[0]); }catch(e){} continue; } if (g>3) break; } };
+const body=(iid,lab)=>{ const d=T.def(T.inst(iid)); if (lab==='Event') return T.evBody(d.tx); const a=T.abilitiesOf(d.tx).find(a=>a.labs.includes(lab)); return a?a.body:null; };
+const go=async(iid,lab,sid='s0')=>{ T.fire([{src:iid,n:T.def(T.inst(iid)).n,lab,body:body(iid,lab)}],sid); await settle(); };
+let id=0; const reset=()=>{ CLR(); id++; T.mp({trig:null,phase:'action',active:'s0',patk:null}); RES('s0',8); RES('s1',8); };
+// 1 Force Throw: damage equal to the discarded card's cost (with a Force unit)
+reset(); const fu=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Force')&&(c.ar||[]).includes('Ground')); PUT('s0','s0-f'+id,fu,'ground'); const big=V('Ground',4); PUT('s1','s1-t'+id,C.find(c=>c.t==='Unit'&&!c.tx&&c.h>=6&&(c.ar||[]).includes('Ground')),'ground'); const c5=C.find(c=>c.t==='Unit'&&c.c===5); PUT('s1','s1-h'+id,c5,'hand'); PUT('s0','s0-e'+id,B('1705806419'),'discard');
+await go('s0-e'+id,'Event'); ok('Force Throw: discard then damage equal to its cost', LOG(10).some(l=>/Force Throw: 5 damage to/.test(l)), LOG(8));
+// 2 Profundity: second discard when they have more cards than you
+reset(); PUT('s0','s0-p'+id,B('7072861308'),'space'); for (let k=0;k<4;k++) PUT('s1','s1-h'+id+'_'+k,V('Ground'),'hand'); T.mp({lastpl:null});
+await go('s0-p'+id,'When Played'); const hn=Object.values(T.GAME.seats.s1.cards).filter(x=>x.z==='hand').length; ok('Profundity: chosen player discards twice', hn===2, {hn,log:LOG(6)});
+// 3 The Ghost: Experience + Shield on 2 units with a Vigilance/Aggression unit
+reset(); const vg=C.find(c=>c.t==='Unit'&&(c.as||[]).includes('Vigilance')&&(c.ar||[]).includes('Ground')); PUT('s0','s0-v'+id,vg,'ground'); PUT('s0','s0-w'+id,V('Ground'),'ground'); PUT('s0','s0-g'+id,B('8641698344'),'space');
+await go('s0-g'+id,'When Played'); const tk=['s0-v'+id,'s0-w'+id,'s0-g'+id].filter(i=>T.inst(i).xp&&T.inst(i).sh).length; ok('The Ghost: two units get Experience and Shield', tk===2, {tk,log:LOG(6)});
+// 4 Dathomiri Magicks: up to 3 cheap non-Vehicle units from the discard pile for free
+reset(); const cheap=C.filter(c=>c.t==='Unit'&&!c.tx&&c.c<=2&&!(c.tr||[]).includes('Vehicle')&&(c.ar||[]).includes('Ground')); for (let k=0;k<3;k++) PUT('s0','s0-d'+id+'_'+k,cheap[k%cheap.length],'discard'); PUT('s0','s0-m'+id,B('8624812581'),'discard');
+await go('s0-m'+id,'Event'); const inp=[0,1,2].filter(k=>['ground','space'].includes(T.inst('s0-d'+id+'_'+k).z)).length; ok('Dathomiri Magicks: plays 3 units from the discard pile', inp===3, {inp,log:LOG(8)});
+// 5 Mace Windu Double Whammy: double power while attacking a unit
+reset(); const mw=N('Mace Windu','Double Whammy'); PUT('s0','s0-mw'+id,mw,'ground',{ex:true}); PUT('s1','s1-d'+id,V('Ground'),'ground'); T.mp({patk:{a:'s0-mw'+id,t:'s1-d'+id,mod:{}}});
+await go('s0-mw'+id,'On Attack'); const md=T.GAME.meta.patk?.mod||{}; ok('Mace Windu: power doubled for the attack', md.ap===T.stats('s0-mw'+id).p, md);
+// 6 Defiant Hammerhead: defeated after the attack, not at once
+reset(); PUT('s0','s0-dh'+id,N('Defiant Hammerhead'),'space',{ex:true}); PUT('s1','s1-d'+id,V('Space'),'space'); T.mp({patk:{a:'s0-dh'+id,t:'s1-d'+id,mod:{}}});
+await go('s0-dh'+id,'On Attack'); ok('Defiant Hammerhead: still in play during the attack', T.inst('s0-dh'+id).z==='space' && /Defeat it/.test(T.GAME.meta.patk?.after||''), T.GAME.meta.patk);
+// 7 Force Choke: the damaged unit's controller draws
+reset(); PUT('s0','s0-fu'+id,fu,'ground'); PUT('s1','s1-c'+id,C.find(c=>c.t==='Unit'&&!c.tx&&c.h>=7&&(c.ar||[]).includes('Ground')),'ground'); DECK('s1',[V('Ground'),V('Ground')]); PUT('s0','s0-fc'+id,N('Force Choke'),'discard');
+const d0=T.GAME.seats.s1.deck.length; await go('s0-fc'+id,'Event'); ok("Force Choke: that unit's controller draws", T.GAME.seats.s1.deck.length===d0-1, LOG(5));
+// 8 Targeted For Removal: an opponent creates Credit tokens equal to the unit's cost
+reset(); const u4=C.find(c=>c.t==='Unit'&&!c.tx&&c.c===4); PUT('s0','s0-u'+id,u4,'ground'); PUT('s1','s1-up'+id,N('Targeted For Removal'),'up',{at:'s0-u'+id}); T.sp('s1',{credits:0});
+T.fire([{src:'s0-u'+id,n:'Targeted For Removal',lab:'When Defeated',body:"An opponent creates Credit tokens equal to this unit's cost."}],'s0'); await settle(); ok('Targeted For Removal: opponent gets Credits equal to cost', (T.GAME.seats.s1.credits||0)===4, {cr:T.GAME.seats.s1.credits,log:LOG(5)});
+// 9 Fett's Firespray: Boba Fett as a leader counts
+reset(); const ld=Object.entries(T.GAME.seats.s0.cards).find(([,x])=>x.z==='leader'); const boba=C.find(c=>c.t==='Leader'&&c.n==='Boba Fett'); T.sp('s0',{cards:{[ld[0]]:{...T.inst(ld[0]),c:boba.id}}}); PUT('s0','s0-ff'+id,N("Fett's Firespray",'Pursuing the Bounty'),'space',{ex:true});
+await go('s0-ff'+id,'When Played'); ok("Fett's Firespray: readies with Boba Fett as leader", !T.inst('s0-ff'+id).ex, LOG(4));
+// 10 Contempt for Culture: non-Vehicle target exists
+reset(); PUT('s1','s1-n'+id,V('Ground'),'ground'); PUT('s0','s0-cc'+id,N('Contempt for Culture'),'discard'); await go('s0-cc'+id,'Event'); ok('Contempt for Culture: hits a non-Vehicle unit', (T.inst('s1-n'+id)?.d||0)>=2 || T.inst('s1-n'+id)?.z==='discard', LOG(4));
+// 11 bot heal target: heals the damaged unit, not an undamaged one
+reset(); PUT('s0','s0-ok'+id,V('Ground'),'ground'); PUT('s0','s0-hurt'+id,C.find(c=>c.t==='Unit'&&!c.tx&&c.h>=4&&(c.ar||[]).includes('Ground')),'ground',{d:2}); PUT('s0','s0-r'+id,N('Recovery'),'discard'); await go('s0-r'+id,'Event'); ok('Bot heals the damaged unit', !T.inst('s0-hurt'+id).d, LOG(3));
+// 12 bot exhaust target: an enemy that is still ready
+reset(); PUT('s1','s1-ex'+id,V('Ground'),'ground',{ex:true}); PUT('s1','s1-rd'+id,V('Ground'),'ground'); PUT('s0','s0-gl'+id,N('Go for the Legs'),'discard'); await go('s0-gl'+id,'Event'); ok('Bot exhausts the ready enemy', T.inst('s1-rd'+id).ex, LOG(3));
+// 13 Mind Trick with a Force unit: exhausted units lose abilities
+reset(); PUT('s0','s0-fu'+id,fu,'ground'); PUT('s1','s1-a'+id,C.find(c=>c.t==='Unit'&&c.p<=2&&(c.ar||[]).includes('Ground')),'ground'); PUT('s0','s0-mt'+id,N('Mind Trick'),'discard'); await go('s0-mt'+id,'Event'); ok('Mind Trick: exhausts and removes abilities', T.inst('s1-a'+id).ex && !!T.inst('s1-a'+id).noab || LOG(4).some(l=>/lose all abilities|loses all abilities/.test(l)), {x:T.inst('s1-a'+id),log:LOG(4)});
+// 14 Tireless Magnaguard: play it from the discard pile for free this phase, with 2 Weakness tokens
+reset(); const tm=B('1558034495'); PUT('s0','s0-tm'+id,tm,'discard'); T.fire([{src:'s0-tm'+id,n:tm.n,lab:'When Defeated',body:'card fix: tireless.'}],'s0'); await settle();
+const lp=Object.entries(T.GAME.meta.lplay||{}).find(([,q])=>q.card==='s0-tm'+id); ok('Tireless Magnaguard: playable from discard for free', !!lp && lp[1].free===true && lp[1].wk===2, {lp,log:LOG(3)});
+
+// 15 the fix list still matches the card text (warns otherwise)
+ok('Every card fix still matches its card', T.CARD_FIX.every(f=>{ const c=T.def({c:f.id}); return c && (c.txd||'').includes(f.from) && !c.tx.includes(f.from); }), T.CARD_FIX.filter(f=>{ const c=T.def({c:f.id}); return !(c && (c.txd||'').includes(f.from)); }).map(f=>f.n));
+// 16 Seventh Sister: "a ground unit that opponent controls" means the player whose base was hit
+reset(); const ss=N('Seventh Sister','Implacable Inquisitor'); PUT('s0','s0-ss'+id,ss,'ground'); PUT('s1','s1-o'+id,V('Ground'),'ground'); const e7=T.readFx("You may deal 3 damage to a ground unit that opponent controls."); T.mp({patk:null,lastpa:{a:'s0-ss'+id,t:T.baseOf('s1'),bo:'s1',cdb:1}});
+const tg7=T.fxTargets(e7,'s0','s0-ss'+id); ok('Seventh Sister: only units of the player whose base was hit', !!(e7&&e7.flt&&e7.flt.thatOpp) && tg7.length>0 && tg7.every(i=>i.startsWith('s1-')), {e7,tg7});
+return out.join('\n') + '\n' + out.filter(x=>x.startsWith('PASS')).length + ' of ' + out.length;

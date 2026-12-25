@@ -1,0 +1,46 @@
+// lasting effects end at the right time (Force Table review step 3, 2026-12-25)
+const out=[]; const ok=(n,v,x)=>out.push((v?'PASS ':'FAIL ')+n+(v?'':' '+JSON.stringify(x||'').slice(0,300)));
+const B=id=>C.find(c=>c.id===id); const N=(n,s)=>C.find(c=>c.n===n&&(!s||c.s===s)); const V=(ar,p)=>C.find(c=>c.t==='Unit'&&!c.tx&&(c.ar||[]).includes(ar)&&(p==null||c.p>=p));
+T.GAME.meta.seats.s0.bot=1; T.GAME.meta.seats.s1.bot=1; T.GAME.meta.ai='hard'; T.AIS.paused=true;
+const settle=async()=>{ for (let g=0; g<30; g++) { await W(120); const m=T.GAME.meta; if (m.cpick) { const pk=m.cpick; let s=null; try{ s=T.zAiPick(pk); }catch(e){} try{ T.pickDone(pk,s||[]); }catch(e){ T.mp({cpick:null,cpq:[]}); } continue; } const ts=T.pendingTrigs(); if (ts.length) { T.clearTrig(ts[0].id); try{ T.aiResolveTrig(ts[0]); }catch(e){} continue; } if (g>3) break; } };
+const body=(iid,lab)=>{ const d=T.def(T.inst(iid)); if (lab==='Event') return T.evBody(d.tx); const a=T.abilitiesOf(d.tx).find(a=>a.labs.includes(lab)); return a?a.body:null; };
+const go=async(iid,lab,sid='s0')=>{ T.fire([{src:iid,n:T.def(T.inst(iid)).n,lab,body:body(iid,lab)}],sid); await settle(); };
+let id=0; const reset=()=>{ CLR(); id++; T.mp({trig:null,phase:'action',active:'s0',patk:null}); RES('s0',8); RES('s1',8); };
+
+const X=i=>T.inst(i); const P=i=>T.stats(i).p; const U=(ar,ex)=>C.find(c=>c.t==='Unit'&&!c.tx&&!(c.k||[]).length&&(c.ar||[]).includes(ar)&&c.p>=2&&c.h>=3&&(ex?ex(c):true));
+const run=async(sid,body,src)=>{ T.fire([{src,n:'test',lab:'Event',body}],sid); await settle(); };
+const toAction=async()=>{ T.startRound(); await W(400); await settle(); };
+// 1 "+2/+2 for this phase" ends at the regroup phase
+reset(); const gu=U('Ground'); PUT('s0','s0-a'+id,gu,'ground'); PUT('s0','s0-src'+id,B('1705806419'),'discard'); const p0=P('s0-a'+id);
+await run('s0','Give a friendly unit +2/+2 for this phase.','s0-src'+id); const p1=P('s0-a'+id); T.endPhase(); await W(300); const p2=P('s0-a'+id);
+ok('Phase buff: on during the phase, gone at regroup', p1===p0+2 && p2===p0, {p0,p1,p2});
+// 2 a keyword gained for this phase ends at regroup
+reset(); PUT('s0','s0-k'+id,gu,'ground'); await run('s0','Give a friendly unit Sentinel for this phase.','s0-src'+id); const k1=T.hasKw(T.def(X('s0-k'+id)),'Sentinel'); T.endPhase(); await W(300); const k2=T.hasKw(T.def(X('s0-k'+id)),'Sentinel');
+ok('Phase keyword: Sentinel for the phase, gone at regroup', k1 && !k2, {k1,k2,x:X('s0-k'+id)});
+// 3 lose all abilities for this round: still off in the regroup phase, back next round
+reset(); PUT('s1','s1-n'+id,C.find(c=>c.t==='Unit'&&/Sentinel/.test(c.tx||'')&&(c.ar||[]).includes('Ground')),'ground'); T.mp({phase:'action'});
+T.setCard('s1-n'+id,{noab:{until:'round',r:T.GAME.meta.round}}); await W(200); const nb1=T.noabOn(X('s1-n'+id)); T.endPhase(); await W(300); const nb2=T.noabOn?.(X('s1-n'+id)); await toAction(); const nb3=T.noabOn?.(X('s1-n'+id));
+ok('Round effect: lose abilities this round, kept in regroup, back next round', nb1 && nb2 && !nb3 && T.lastOn({until:'round',r:T.GAME.meta.round}) && !T.lastOn({until:'round',r:T.GAME.meta.round-1}), {nb1,nb2,nb3,noab:X('s1-n'+id).noab,log:LOG(4)});
+// 4 can't ready this round: stays exhausted at regroup, readies the round after
+reset(); PUT('s1','s1-r'+id,gu,'ground'); await run('s0',"Exhaust a unit. That unit can't ready this round (including during the regroup phase).",'s0-src'+id);
+const ex1=X('s1-r'+id).ex; T.endPhase(); await W(300); T.regroupReady('s1'); await W(300); const ex2=X('s1-r'+id).ex; await toAction(); T.endPhase(); await W(300); T.regroupReady('s1'); await W(300); const ex3=X('s1-r'+id).ex;
+ok("Can't ready this round: stays exhausted, readies the next regroup", ex1 && ex2 && !ex3, {ex1,ex2,ex3,log:LOG(4)});
+// 5 a captured card returns when its captor leaves play
+reset(); PUT('s0','s0-cp'+id,C.find(c=>c.t==='Unit'&&!c.tx&&c.c>=4&&(c.ar||[]).includes('Ground')),'ground'); PUT('s1','s1-cv'+id,gu,'ground');
+await run('s0','A friendly unit captures an enemy non-leader unit in the same arena.','s0-src'+id); const z1=X('s1-cv'+id).z; T.defeat('s0-cp'+id); await W(500); await settle(); const z2=X('s1-cv'+id).z;
+ok('Capture: held until the captor leaves play, then rescued', z1!=='ground' && z2==='ground', {z1,z2,log:LOG(4)});
+// 6 "Other friendly units get +1/+0" lasts while its source is in play
+reset(); const lord=C.find(c=>c.n==='General Dodonna'); PUT('s0','s0-b'+id,C.find(c=>c.t==='Unit'&&!c.tx&&(c.tr||[]).includes('Rebel')&&(c.ar||[]).includes('Ground')),'ground'); const q0=P('s0-b'+id); PUT('s0','s0-lord'+id,lord,'ground'); await W(200); const q1=P('s0-b'+id); T.defeat('s0-lord'+id); await W(400); await settle(); const q2=P('s0-b'+id);
+ok('While in play: aura ends when its source leaves play ('+(lord&&lord.n)+')', q1===q0+1 && q2===q0, {q0,q1,q2});
+// 7 "At the start of the next action phase, defeat a resource you control" (Han Solo)
+reset(); DECK('s0',[gu,gu,gu]); const r0=Object.values(T.GAME.seats.s0.cards).filter(x=>x.z==='resource').length; T.mp({phase:'action'}); await run('s0','Put the top card of your deck into play as a resource and ready it. At the start of the next action phase, defeat a resource you control.','s0-src'+id);
+const r1=Object.values(T.GAME.seats.s0.cards).filter(x=>x.z==='resource').length; T.endPhase(); await W(300); const r2=Object.values(T.GAME.seats.s0.cards).filter(x=>x.z==='resource').length; await toAction(); const r3=Object.values(T.GAME.seats.s0.cards).filter(x=>x.z==='resource').length;
+ok('Next action phase: the delayed defeat waits for the next action phase', r1===r0+1 && r2===r1 && r3===r0, {r0,r1,r2,r3,log:LOG(4)});
+// 8 Advantage-style "for this attack" bonus ends when the attack ends
+reset(); PUT('s0','s0-at'+id,gu,'ground'); PUT('s1','s1-df'+id,C.find(c=>c.t==='Unit'&&!c.tx&&c.h>=8&&(c.ar||[]).includes('Ground')),'ground'); const a0=P('s0-at'+id);
+T.startAttack('s0-at'+id,'s1-df'+id,{ap:2}); await W(1200); await settle(); const a1=P('s0-at'+id);
+ok('Attack bonus: gone once the attack ends', a1===a0 && !T.GAME.meta.patk, {a0,a1,patk:T.GAME.meta.patk});
+// 9 a phase debuff that drops HP to 0 defeats the unit, and does not come back next phase
+reset(); PUT('s1','s1-w'+id,C.find(c=>c.t==='Unit'&&!c.tx&&c.h===2&&(c.ar||[]).includes('Ground')),'ground'); await run('s0','Give an enemy unit -2/-2 for this phase.','s0-src'+id);
+ok('Phase debuff to 0 HP defeats the unit', X('s1-w'+id).z==='discard', {z:X('s1-w'+id).z,log:LOG(3)});
+return out.join('\n') + '\n' + out.filter(x=>x.startsWith('PASS')).length + ' of ' + out.length;

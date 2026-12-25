@@ -1,0 +1,39 @@
+// event watchers: trigger wordings the engine never listened for before 2026-12-25
+T.GAME.meta.seats.s1.bot=null; const out=[]; const V=ar=>C.find(c=>c.t==='Unit'&&!c.tx&&(c.ar||[]).includes(ar));
+const B=id=>C.find(c=>c.id===id); const fired=src=>T.pendingTrigs().some(t=>t.src===src) || LOG(12).some(l=>l.includes(T.def(T.inst(src)).n));
+const reset=()=>{ CLR(); T.mp({trig:null}); PUT('s0','s0-v',V('Ground'),'ground'); PUT('s1','s1-v',V('Ground'),'ground'); T.mp({phase:'action',active:'s0'}); };
+const ok=(name,v)=>out.push((v?'PASS ':'FAIL ')+name);
+// 1 Arena Acklay: dealt damage and survives
+reset(); PUT('s0','s0-x1',B('3800014209'),'ground'); T.damage('s0-x1',1); await W(300); ok('Arena Acklay survives damage', fired('s0-x1'));
+reset(); PUT('s0','s0-x1',B('3800014209'),'ground'); T.damage('s0-x1',99); await W(300); ok('Arena Acklay does not fire when defeated', !T.pendingTrigs().some(t=>t.src==='s0-x1'));
+// 2 Cody: another friendly Republic unit enters play
+reset(); PUT('s0','s0-x2',B('6942187067'),'ground'); const rep=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Republic')&&(c.ar||[]).includes('Ground')&&c.id!=='6942187067'); PUT('s0','s0-h',rep,'hand'); T.moveTo('s0-h','ground'); await W(300); ok('Cody: Republic unit enters', fired('s0-x2'));
+reset(); PUT('s0','s0-x2',B('6942187067'),'ground'); PUT('s0','s0-h',V('Ground'),'hand'); T.moveTo('s0-h','ground'); await W(300); ok('Cody: non-Republic does not fire', !T.pendingTrigs().some(t=>t.src==='s0-x2'));
+// 3 Crosshair: opponent draws during the action phase
+reset(); PUT('s0','s0-x3',B('5410512027'),'ground'); DECK('s1',[V('Ground'),V('Ground')]); T.draw('s1',1); await W(300); ok('Crosshair: opponent draws', fired('s0-x3'));
+reset(); PUT('s0','s0-x3',B('5410512027'),'ground'); DECK('s0',[V('Ground'),V('Ground')]); T.draw('s0',1); await W(300); ok('Crosshair: own draw does not fire', !T.pendingTrigs().some(t=>t.src==='s0-x3'));
+// 4 Sebulba's Podracer: discard from deck
+reset(); PUT('s0','s0-x4',B('9969121799'),'ground',{ex:true}); DECK('s0',[V('Ground'),V('Ground')]); T.moveTo(T.GAME.seats.s0.deck[0],'discard'); await W(300); ok("Sebulba's Podracer: discard from deck", fired('s0-x4'));
+// 5 Maz Kanata It Calls to You: resource a card (label with "(including …)")
+reset(); PUT('s0','s0-x5',B('6618585456'),'ground'); PUT('s0','s0-h',V('Ground'),'hand'); T.moveTo('s0-h','resource'); await W(300); ok('Maz Kanata: resource a card', fired('s0-x5'));
+// 6 Obi-Wan Protective Padawan: play a Force unit (including this one)
+reset(); PUT('s0','s0-x6',B('6059510270'),'ground'); T.playWatch('s0','unit','s0-x6'); await W(300); ok('Obi-Wan: playing himself', fired('s0-x6'));
+// 7 Rex's DC-17s (gained by attached unit): enemy unit readies during the action phase
+reset(); PUT('s0','s0-x7',V('Ground'),'ground',{ex:true}); PUT('s0','s0-u',B('4781765221'),'up',{at:'s0-x7'}); T.setCard('s1-v',{ex:true}); await W(100); T.setCard('s1-v',{ex:false}); await W(300); ok("Rex's DC-17s: enemy readies", T.pendingTrigs().some(t=>t.src==='s0-x7') || !T.inst('s0-x7').ex);
+// 8 Phee Genoa: enemy leader deploys
+reset(); PUT('s0','s0-x8',B('5496564048'),'ground'); const ld=Object.entries(T.GAME.seats.s1.cards).find(([,x])=>x.z==='leader'); T.deployLeader(ld[0]); await W(400); ok('Phee Genoa: enemy leader deploys', fired('s0-x8'));
+// 9 Outcast: friendly unit enters play (including this one)
+reset(); PUT('s0','s0-h',B('5394891260'),'hand'); T.moveTo('s0-h','space'); await W(300); ok('Outcast: itself entering', fired('s0-h'));
+// 10 Dengar The Demolisher: play an upgrade on a unit
+reset(); PUT('s0','s0-x10',B('8031540027'),'ground'); const up=C.find(c=>c.t==='Upgrade'&&/Attached unit gets/.test(c.tx||'')); PUT('s0','s0-u',up,'up',{at:'s1-v'}); T.playWatch('s0','upgrade','s0-u'); await W(300); ok('Dengar: upgrade on a unit', T.pendingTrigs().some(t=>t.src==='s0-x10' && t.cref==='s1-v'));
+// 11 Wicket: friendly unit attacks a unit that costs more
+reset(); const wk=Object.entries(T.GAME.seats.s0.cards).find(([,x])=>x.z==='leader'); T.sp('s0',{cards:{[wk[0]]:{...T.inst(wk[0]),c:'8333035317'}}}); const cheap=C.find(c=>c.t==='Unit'&&!c.tx&&c.c===1&&(c.ar||[]).includes('Ground')), dear=C.find(c=>c.t==='Unit'&&!c.tx&&c.c>=4&&(c.ar||[]).includes('Ground')); PUT('s0','s0-a',cheap,'ground'); PUT('s1','s1-d',dear,'ground'); T.startAttack('s0-a','s1-d',{}); await W(400); ok('Wicket: attack a costlier unit', T.pendingTrigs().some(t=>t.src===wk[0]));
+// 12 Axe Woves: draw (label with "(including …)")
+reset(); PUT('s0','s0-x12',B('9992086344'),'ground'); DECK('s0',[V('Ground')]); T.draw('s0',1); await W(300); ok('Axe Woves: you draw', fired('s0-x12'));
+// 13 Trap Field on base: non-leader ground unit enters play (any player)
+reset(); const b=T.baseOf('s0'); PUT('s0','s0-t',B('2964276290'),'up',{at:b}); PUT('s1','s1-h',V('Ground'),'hand'); T.moveTo('s1-h','ground'); await W(300); ok('Trap Field: enemy ground unit enters', fired('s0-t'));
+// 14 Toro Calican: another Bounty Hunter unit (two-word trait)
+reset(); PUT('s0','s0-x14',B('3952758746'),'ground'); const bh=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Bounty Hunter')&&c.id!=='3952758746'); PUT('s0','s0-h',bh,'ground'); T.playWatch('s0','unit','s0-h'); await W(300); ok('Toro Calican: Bounty Hunter played', fired('s0-x14'));
+// 15 Kachirho Militia: enemy ground unit attacks your base
+reset(); PUT('s0','s0-x15',B('6989468664'),'ground',{ex:true}); T.mp({active:'s1'}); T.startAttack('s1-v',T.baseOf('s0'),{}); await W(400); ok('Kachirho Militia: base attacked', T.pendingTrigs().some(t=>t.src==='s0-x15') || !T.inst('s0-x15').ex);
+return out.join('\n') + '\n' + out.filter(x=>x.startsWith('PASS')).length + ' of ' + out.length;
