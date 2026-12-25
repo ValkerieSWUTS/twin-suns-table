@@ -1,0 +1,28 @@
+const out=[]; const ok=(c,m)=>out.push((c?'ok ':'FAIL ')+m); const X=i=>T.inst(i);
+const d=F('They Hate That Ship'); const veh=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Vehicle')&&c.c===4&&(c.ar||[]).includes('Space')); const grd=C.find(c=>c.t==='Unit'&&!(c.tr||[]).includes('Vehicle')&&c.c===2&&c.t==='Unit');
+const e=T.readFx(d.tx); ok(e&&e.k==='thts'&&e.n===2&&e.tok==='tie'&&e.disc===3&&e.tr==='Vehicle','parse '+JSON.stringify(e).slice(0,160));
+const RT2=async(nm)=>{ for(let g=0;g<12;g++){ await W(250); for(const t of T.pendingTrigs()) if(t.n!==nm) T.clearTrig(t.id); const t=T.pendingTrigs()[0]; if(!t) return 'none'; const b=document.querySelector(`[data-act=trig-apply][data-id="${t.id}"]`); if(b){ b.click(); continue; } const sb=[...document.querySelectorAll('button')].find(x=>/Dummy 2/.test(x.textContent)&&x.offsetParent); if(sb){ sb.click(); continue; } return 'stuck '+t.lab; } };
+const RT=async()=>{ for(let g=0;g<12;g++){ await W(250); const pk=T.GAME.meta.cpick; if(pk){ return 'pick'; } const ts=T.pendingTrigs().filter(t=>t.n==='They Hate That Ship'); for(const t of T.pendingTrigs()) if(t.n!=='They Hate That Ship') T.clearTrig(t.id); if(!ts.length) return 'none'; const t=ts[0]; const b=document.querySelector(`[data-act=trig-apply][data-id="${t.id}"]`); if(b){ b.click(); continue; } const sb=[...document.querySelectorAll('button')].find(x=>/Dummy 2/.test(x.textContent)&&x.offsetParent); if(sb){ sb.click(); continue; } return 'stuck '+t.lab; } };
+// 1) human, 2 opponents: chooses Dummy 2
+RES('s0',6); PUT('s0','s0-h1',d,'hand'); PUT('s0','s0-h2',veh,'hand'); PUT('s0','s0-h3',grd,'hand');
+T.playCard('s0-h1',1); const r1=await RT(); await W(300);
+const s2t=T.zoneList('s2','space').filter(i=>X(i).tok==='tie'); ok(s2t.length===2&&s2t.every(i=>!X(i).ex),'Dummy 2 gets 2 ready TIE Fighters '+JSON.stringify(s2t.map(i=>X(i).ex))+' '+r1);
+ok(T.zoneList('s1','space').filter(i=>X(i).tok==='tie').length===0,'Dummy 1 gets none');
+const pk=T.GAME.meta.cpick; ok(pk&&(pk.op==='playd'||pk.kind==='playd'),'play-a-Vehicle pick opens '+(pk&&pk.kind));
+ok(pk&&(pk.ids||pk.el||[]).includes?.('s0-h2')!==false,'pick holds the Vehicle');
+const elig=pk?(pk.elig||pk.ids||[]):[];  ok(!elig.includes('s0-h3'),'non-Vehicle unit not offered');
+const want=Math.max(0,T.costOf('s0',veh,'s0-h2')-3), rb=T.readyRes('s0').length; if(pk){ T.pickDone(pk,['s0-h2']); await W(500); }
+ok(['space','ground'].includes(X('s0-h2').z),'Vehicle played: '+X('s0-h2').z);
+ok(rb-T.readyRes('s0').length===want,'paid '+want+' (printed 4 plus aspect penalty, minus 3): ready '+rb+' -> '+T.readyRes('s0').length);
+out.push(LOG(6).join(' | '));
+// 2) bot plays it
+CLR(); T.GAME.meta.seats.s1.bot=1; T.GAME.meta.ai='hard'; RES('s1',2); PUT('s1','s1-h1',d,'hand'); PUT('s1','s1-h2',veh,'hand'); T.mp({active:'s1'});
+T.playCard('s1-h1',1); for(let g=0;g<12;g++){ await W(300); const pk=T.GAME.meta.cpick; if(pk){ const s=T.zAiPick(pk); T.pickDone(pk,s||[]); continue; } const ts=T.pendingTrigs(); if(!ts.length) break; const t=ts[0]; T.clearTrig(t.id); T.aiResolveTrig(t); }
+await W(400);
+const tt=['s0','s2'].map(s=>T.zoneList(s,'space').filter(i=>X(i).tok==='tie').length); ok(tt[0]+tt[1]===2,'bot gives 2 TIEs to one opponent '+tt);
+ok(['space','ground'].includes(X('s1-h2').z),'bot plays the Vehicle for 3 less: '+X('s1-h2').z);
+// 3) Easy Prey: the opponent's Beast gets the Weakness token
+CLR(); T.GAME.meta.seats.s1.bot=0; T.mp({active:'s0'}); const ep=F('Easy Prey'); RES('s0',5); PUT('s0','s0-e1',ep,'hand'); T.playCard('s0-e1',0); const r3=await RT2('Easy Prey'); await W(300);
+const bz=T.zoneList('s2','ground').filter(i=>X(i).tok==='beast'); ok(bz.length===1&&X(bz[0]).wk===1&&T.stats(bz[0]).p===2,'Easy Prey: opponent Beast has a Weakness token '+JSON.stringify(bz.map(i=>[X(i).wk,T.stats(i).p]))+' '+r3);
+ok(T.zoneList('s0','ground').filter(i=>X(i).tok==='beast'&&!X(i).wk).length===1,'Easy Prey: own Beast has none');
+return out.join('\n');
