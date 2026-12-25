@@ -1,0 +1,31 @@
+PUT('s0','s0-zz',V('Ground'),'ground'); PUT('s1','s1-dd',V('Ground'),'ground'); T.mp({lastpa:{a:'s0-zz',t:'s1-dd'}}); const C=T.CARDS, out=[]; const clean=s=>String(s||'').replace(/\([^)]*\)/g,'').replace(/^\s*(?:Then,?|If you do,|and)\s*/i,'').replace(/^\s*you may\s*/i,'').trim();
+const triv=s=>!/[a-z]{3}/i.test(clean(s).replace(/Use this ability only once each round\.?/i,'').replace(/^[.\s]+/,''));
+function prep(r){ r=String(r||'').replace(/\([^)]*\)/g,' ').replace(/^[\s.,;]+/,'').replace(/^(?:and|then)\b[,\s]*/i,'').replace(/^Then,?\s*/i,''); if(/^(\d+) damage to/i.test(r)) r='Deal '+r; r=r.replace(/^If (?:you|they) do,\s*/i,'').replace(/^If (?:it|that unit|he|she) survives,\s*/i,'').replace(/^If it['’]s\s*(not )?(?:an? )?(?:\{(\w+)\}|(unit|event|upgrade))\s*,\s*/i,''); return r.trim(); }
+function cond(b){ try{ const c=T.applyConditions(b,'s0','s0-zz'); return c.body; }catch(e){ return b; } }
+const WATCHC=/paid less than the card['’]s cost/i; const OKPRE=/^\s*(?:(?:the defending player|that unit['’]s controller|they|an opponent|each opponent) may|choose an? (?:friendly |enemy )?unit\.(?:\s*you may)?)\s*$/i; const MAYK=['disclose','useforce','revh','revself','dtok','exhaust','exhfor','exhself','discard','payor','handlook','sabeh','sabe','discwin','defeatn','mill','dmg'];
+function rd(x){ const T1=y=>{ let r=null; try{ r=T.readFx(y); }catch(_){ } if(!r || (/\S/.test(r.rest||'') && !/^\s*(?:\(|or\b)/i.test(r.rest))){ T.setCREF('s1-dd'); T.mp({tw:{n:1,ids:['s1-dd']},rev:'s1-dd',disc0:['s1-dd'],lastAr:'Ground'}); try{ const r2=T.readFx(y); if(r2 && (!r || (r2.rest||'').trim().length<(r.rest||'').trim().length)) r=r2; }catch(_){ } T.setCREF(null); } return r; }; const good=e=>e && !/^\s*or\b/i.test(e.rest||'') && !(e.pre && /\S/.test(e.pre.replace(/^\s*you may\s*/i,'')) && !OKPRE.test(e.pre)); const cs=[T1(clean(x)),T1(x),T1(x.replace(/^you may /i,''))]; const gs=cs.filter(good); if(gs.length) return gs.sort((p,q)=>(p.rest||'').trim().length-(q.rest||'').trim().length)[0]; return cs[0]||cs[1]||cs[2]; }
+function check(body){ try{ body=T.insteadRw(String(body||''),'s0','s0-zz'); }catch(_){ } body=String(body||'').replace(/^This (?:event|card|unit|upgrade) costs\s*\{cost_\d+\}\s*less to play[^\n]*(?:\n|$)/i,''); let left=prep2(cond(body)), guard=0, kinds=[];
+  while(left && !triv(left) && guard++<8){
+    if(/^If you (?:don't|don’t|do not),/i.test(left) && kinds.some(k=>MAYK.includes(k))) break;
+    left=left.replace(/^If you do or if there['’]s an? [A-Z][\w-]+ card in your discard pile,\s*/i, m=> kinds.includes('revh')?'':m).replace(/^If you do and /i,'If ');
+    if(WATCHC.test(left)) break;
+    if(/^If a base is damaged this way,/i.test(left) && kinds.includes('indirect')) break;
+    if(/^If /i.test(left)){ const e0=rd(left); if(e0 && ['ifeach','dock','insteadif','choose'].includes(e0.k)){ kinds.push(e0.k); if(e0.k==='ifeach'){ const bad=e0.opts.find(o=>!rd(o.body)); if(bad) return {st:'partial',left:'IFEACH '+bad.body.slice(0,150),kinds}; } break; }
+      const q=left.match(/^\s*If ((?:[^,(]|\([^)]*\))+?), (.+)$/si); let r; if(q) q[1]=q[1].replace(/\s*\([^)]*\)/g,'').trim(); if(q){ try{ r=/^you control\b/i.test(q[1])?T.evalControl('s0',q[1],'s0-zz'):null; if(r!==true&&r!==false) r=T.evalCond('s0',q[1],'s0-zz'); if(r!==true&&r!==false){ T.setCREF('s1-dd'); try{ r=T.evalCond('s0',q[1],'s0-zz'); }catch(_){ } T.setCREF(null); } }catch(e){ r='err'; } } if(!q || (r!==true && r!==false)) return {st:guard===1?'unread':'partial',left:'COND '+left.slice(0,160),kinds}; left=prep2(q[2]); continue; }
+    if(/^For each card discarded this way, choose a different option:?\s*$/i.test(left)) break;
+    { const fe=left.match(/^For (each|every) ([^,]+?), ([\s\S]+)$/i); const e0=rd(left); if(fe && !(e0 && !e0.pre)){ let c=null; try{ c=/this way/i.test(fe[2])?0:T.countOf(fe[2],'s0',null,null,true); }catch(_){ } if(c!==null){ left=prep2(fe[3]); continue; } } }
+    const e=rd(left); if(!e) return {st: guard===1?'unread':'partial', left: left.slice(0,160), kinds};
+    kinds.push(e.k); if(e.pre && /\S/.test(e.pre.replace(/^\s*you may\s*/i,'')) && !OKPRE.test(e.pre)) return {st:'partial',left:'PRE '+left.slice(0,150),kinds};
+    if (e.k==='revtop' && /^\s*(?:\.\s*)?If it\b/i.test(e.rest||'')) break; if (['choose','players','eachpl','ifeach','decide','decide2','omay','oppmay','sabeh','sabe','payor'].includes(e.k)) break;
+    left=prep2(e.rest||''); }
+  return {st:'ok',kinds}; }
+function prep2(r){ r=String(r||'').replace(/^[\s.,;]+/,'').replace(/^\([^)]*\)[\s.,;]*/,'').replace(/^(?:and|then)\b[,\s]*/i,'').replace(/^Then,?\s*/i,''); if(/^(\d+) damage to/i.test(r)) r='Deal '+r; r=r.replace(/^If (?:you|they) do,\s*/i,'').replace(/^If (?:it|that unit|he|she) survives,\s*/i,'').replace(/^If it['’]s\s*(not )?(?:an? )?(?:\{(\w+)\}|(unit|event|upgrade))\s*,\s*/i,'').replace(/^that unit['’]s controller may\s+/i,'you may '); if(/^\([^)]*\)\s*/.test(r)) r=r.replace(/^\([^)]*\)\s*/,''); return r.trim(); }
+const seen=new Set();
+for(const c of C){ if(seen.has(c.id)) continue; seen.add(c.id);
+  const texts=[['tx',c.tx]]; if(c.ax && /Piloting \[/.test(c.ax)) texts.push(['pilot',c.ax.replace(/^[^\n]*Piloting \[[^\]]*\][^\n]*\n?/,'')]); if(c.b&&c.b.tx) texts.push(['unitside',c.b.tx]);
+  for(const [w,tx] of texts){ if(!tx) continue;
+    if(c.t==='Event' && w==='tx'){ const body=tx.split('\n').filter(l=>!/^[A-Z][a-z]+ \d*$|^(Ambush|Sentinel|Saboteur|Overwhelm)$/.test(l)).join('\n'); const r=check(body); out.push({n:c.n,s:c.s||'',t:c.t,w,lab:'Event',body:body.slice(0,200),...r}); }
+    for(const a of T.abilitiesOf(tx)){ const r=check(a.body); out.push({n:c.n,s:c.s||'',t:c.t,w,lab:a.labs.join('/'),g:a.gained?1:0,body:a.body.slice(0,200),...r}); }
+    for(const m of tx.matchAll(/(?:^|\n)(?:Epic )?Action(?: \[[^\]]*\])?:\s*([^\n]+)/g)){ let ab=m[1]; if(/:\s*$/.test(ab)){ const bl=tx.slice(m.index+m[0].length).split('\n').slice(1).filter(l=>/^\s*•/.test(l)); if(bl.length) ab=ab+'\n'+bl.join('\n'); } const r=check(ab); out.push({n:c.n,s:c.s||'',t:c.t,w,lab:'Action',body:m[1].slice(0,200),...r}); }
+  } }
+return JSON.stringify(out);

@@ -1,0 +1,47 @@
+const ok=(c,m)=>(c?'ok ':'FAIL ')+m; const out=[]; T.GAME.meta.seats.s1.bot=0; const X=i=>T.inst(i);
+const BM=F('Battlefield Marine'), WA=F('Wampa'); const clr=()=>{ for (const t of T.pendingTrigs()) T.clearTrig(t.id); T.mp({cpick:null,cpq:[]}); };
+const k0=()=>Object.keys(T.GAME.log?.e||{}).length; const LG=k=>Object.values(T.GAME.log?.e||{}).sort((a,b)=>a[0]-b[0]).slice(k).map(x=>x[2]).join(' | ');
+const PK=async(sel)=>{ const pk=T.GAME.meta.cpick; if(!pk) return null; T.pickDone(pk, typeof sel==='function'?sel(pk):sel); await W(450); return pk; };
+const RUNT=async(yes=true)=>{ for (let i=0;i<5;i++){ await W(300); if(T.GAME.meta.cpick) break; const ts=T.pendingTrigs(); if(!ts.length) break; for (const t of ts){ T.clearTrig(t.id); const e=t.fx||T.trigFx(t); if(!e) continue; if(e.k==='ask2'){ T.resolveAsk2(e,yes,t.n,t.src); continue; } T.applyFx2(t.s,{...e,srcCtl:t.s},t.cref||null,t.n,t.src); } } await W(300); };
+PUT('s0','s0-src',BM,'ground'); PUT('s1','s1-a',BM,'ground'); PUT('s1','s1-b',WA,'ground'); RES('s0',8); RES('s1',4);
+const B0=T.zoneList('s0','base')[0], B1=T.zoneList('s1','base')[0];
+// 1 Sabé: defending player's hand
+for (const i of T.zoneList('s1','hand')) T.sp('s1',{cards:{[i]:{...X(i),z:'discard'}}}); PUT('s1','s1-h1',BM,'hand'); PUT('s1','s1-h2',WA,'hand'); DECK('s1',[BM,BM,BM]);
+let e=T.readFx("look at the defending player's hand. You may discard a card from it. If you do, that player draws a card."); out.push(ok(e&&(e.k==='sabeh'||e.k==='handlook'),'Sabé: reads "the defending player\'s hand"'));
+PUT('s0','s0-sb',BM,'ground'); T.mp({lastpa:{a:'s0-sb',t:B1,bo:'s1'}}); const d1=T.zoneList('s1','discard').length; T.applyFx2('s0',{...e,srcCtl:'s0'},null,'Sabé','s0-sb'); await W(400);
+let pk=T.GAME.meta.cpick; out.push(ok(!!pk,'Sabé: you pick from the defending player\'s hand')); if(pk) { const ids=(pk.elig||pk.ids); out.push(ok(ids.every(i=>i.startsWith('s1-')),'Sabé: the cards shown are the defending player\'s')); await PK([ids.find(i=>i==='s1-h2')||ids[0]]); } await RUNT();
+out.push(ok(T.zoneList('s1','discard').length===d1+1 && T.zoneList('s1','hand').length===2,'Sabé: a card is discarded and that player draws one')); clr();
+// 2 Rey: draw trigger, reveal this card
+const RY=C.find(c=>c.n==='Rey'&&/reveal this card from your hand/.test(c.tx||'')); e=T.readFx("you may reveal this card from your hand. If you do, deal 2 damage to a unit and 2 damage to a base."); out.push(ok(e&&e.k==='revself','Rey: reads "reveal this card from your hand"'));
+T.mp({phase:'action'}); DECK('s0',[RY,BM]); let k=k0(); T.draw('s0',1); await W(500); const rid=T.zoneList('s0','hand').find(i=>X(i).c===RY.id||T.def(X(i)).n==='Rey'); let ts=T.pendingTrigs();
+out.push(ok(!!rid && (ts.some(t=>t.src===rid) || /Rey/.test(LG(k))),'Rey: drawing it in the action phase checks its trigger')); clr();
+T.fire([{src:rid,n:'Rey',lab:'When you draw this card',body:"you may reveal this card from your hand. If you do, deal 2 damage to a unit and 2 damage to a base."}],'s0'); await W(300); ts=T.pendingTrigs(); const tq=ts.find(t=>t.fx&&t.fx.type==='revself')||ts[0]; if(tq){ T.clearTrig(tq.id); const fe=tq.fx||T.trigFx(tq); if(fe&&fe.k==='ask2') T.resolveAsk2(fe,true,tq.n,tq.src); else T.applyFx2('s0',{...fe,srcCtl:'s0'},null,'Rey',rid); } await W(400);
+ts=T.pendingTrigs(); out.push(ok(ts.some(t=>t.fx&&t.fx.type==='revself') || ts.some(t=>/deal 2 damage/i.test(t.body)) ,'Rey: you are asked, and revealing leads to the damage')); 
+for (let i=0;i<4;i++){ ts=T.pendingTrigs(); if(!ts.length && !T.GAME.meta.cpick) break; if(T.GAME.meta.cpick){ const p=T.GAME.meta.cpick; const el=p.elig||p.ids; await PK([el.includes('s1-b')?'s1-b':el.includes(B1)?B1:el[0]]); continue; } for(const t of ts){ T.clearTrig(t.id); const fe=t.fx||T.trigFx(t); if(!fe) continue; if(fe.k==='ask2'){ T.resolveAsk2(fe,true,t.n,t.src); continue;} const tg=/base/.test(fe.txt||'')&&!/unit/.test(fe.txt||'')?B1:'s1-b'; T.applyFx2('s0',{...fe,srcCtl:'s0'},tg,'Rey',rid); } await W(400); }
+out.push(ok((X('s1-b').d||0)>=2,'Rey: 2 damage to a unit after revealing')); clr(); T.setCard('s1-b',{d:0});
+// decline
+T.fire([{src:rid,n:'Rey',lab:'When you draw this card',body:"you may reveal this card from your hand. If you do, deal 2 damage to a unit and 2 damage to a base."}],'s0'); await RUNT(false); out.push(ok(!(X('s1-b').d>0) && !T.GAME.meta.cpick,'Rey: keeping it hidden deals nothing')); clr();
+// 3 Warrior of Clan Ordo
+for (const i of T.zoneList('s0','hand')) T.sp('s0',{cards:{[i]:{...X(i),z:'discard'}}}); PUT('s0','s0-h1',WA,'hand'); const bd0=X(B0).d||0; k=k0();
+const WB="You may disclose{aggression}(reveal a card from your hand with this aspect icon). If you don't, deal 2 damage to your base.";
+T.fire([{src:'s0-src',n:'Warrior of Clan Ordo',lab:'On Attack',body:WB}],'s0'); await RUNT(); await PK([]); await RUNT(); out.push(ok((X(B0).d||0)===bd0+2,'Warrior of Clan Ordo: declining to disclose deals 2 to your base'));
+T.setCard(B0,{d:0}); k=k0(); T.fire([{src:'s0-src',n:'Warrior of Clan Ordo',lab:'On Attack',body:WB}],'s0'); await RUNT(); await PK(['s0-h1']); await RUNT(); out.push(ok((X(B0).d||0)===0,'Warrior of Clan Ordo: disclosing an Aggression card keeps your base safe')); out.push(ok((LG(k).match(/discloses/g)||[]).length<=1,'Warrior of Clan Ordo: disclose is logged once ('+LG(k).slice(0,160)+')')); clr(); T.setCard(B0,{d:0});
+// 4 Sabine's Masterpiece
+const VG=C.find(c=>c.t==='Unit'&&(c.as||[]).length===1&&c.as[0]==='Vigilance'&&(c.ar||[]).includes('Ground')), CM=C.find(c=>c.t==='Unit'&&(c.as||[]).length===1&&c.as[0]==='Command'&&(c.ar||[]).includes('Ground'));
+PUT('s0','s0-vg',VG,'ground'); PUT('s0','s0-cm',CM,'ground'); T.setCard(B0,{d:4}); const SM=C.find(c=>c.n==="Sabine's Masterpiece"); const smb=T.abilitiesOf(SM.tx).find(a=>/On Attack/.test(a.labs.join())); k=k0();
+const sme=T.readFx(smb.body); T.runIfEach({s:'s0',src:'s0-src',n:"Sabine's Masterpiece"},sme); for (let i=0;i<6;i++){ await W(350); if(T.GAME.meta.cpick){ const p=T.GAME.meta.cpick; const el=p.elig||p.ids; await PK([el.includes(B0)?B0:el.includes('s0-src')?'s0-src':el[0]]); continue; } const t2=T.pendingTrigs(); if(!t2.length) break; for(const t of t2){ T.clearTrig(t.id); const fe=t.fx||T.trigFx(t); if(!fe) continue; const tg=fe.k==='heal'||/heal/.test(fe.txt||'')?B0:'s0-src'; T.applyFx2('s0',{...fe,srcCtl:'s0'},tg,t.n,t.src);} }
+out.push(ok((X(B0).d||0)===2,'Sabine\'s Masterpiece: Vigilance unit heals 2 from a base ('+LG(k).slice(0,200)+')')); out.push(ok((X('s0-src').xp||0)>=1,'Sabine\'s Masterpiece: Command unit gives an Experience token')); clr();
+// 5 Condemn: attack waits for the disclose picker
+const VV=C.find(c=>c.t==='Unit'&&(c.as||[]).includes('Vigilance')&&(c.as||[]).includes('Villainy')); PUT('s1','s1-hv',VV,'hand');
+T.mp({patk:{a:'s0-src',t:'s1-b',mod:{ap:0,dp:0}}}); T.fire([{src:'s0-src',n:'Condemn',lab:'On Attack',body:'The defending player may disclose{vigilance}{villainy}. If they do, this unit gets –6/–0 for this attack'}],'s0'); await RUNT(); out.push(ok(!!T.GAME.meta.patk,'Condemn: the attack waits while the defender chooses'));
+await PK(p=>[(p.elig||p.ids).find(i=>i==='s1-hv')||(p.elig||p.ids)[0]]); await W(500); out.push(ok(!T.GAME.meta.patk && (X('s1-b').d||0)===0,'Condemn: after disclosing, the attacker deals no damage')); clr();
+// 6 exhaust or ready a resource
+e=T.readFx('exhaust or ready a resource.'); out.push(ok(e&&e.k==='exrres','Sabine\'s Masterpiece: reads "exhaust or ready a resource"'));
+const r0=T.zoneList('s0','resource')[0]; T.setCard(r0,{ex:true}); T.applyFx2('s0',{...e,srcCtl:'s0'},null,'Test','s0-src'); await W(350); pk=T.GAME.meta.cpick; out.push(ok(pk&&(pk.elig||pk.ids).length>=12,'Resource choice offers every player\'s resources')); await PK([r0]); await W(300);
+ts=T.pendingTrigs(); const ta=ts.find(t=>t.fx&&t.fx.type==='rdyexr'); out.push(ok(!!ta,'Then you choose ready or exhaust')); if(ta){ T.clearTrig(ta.id); T.resolveAsk2(ta.fx,true,ta.n,ta.src); } await W(300); out.push(ok(!X(r0).ex,'Ready: the resource readies')); clr();
+T.mp({seats:{s0:{bot:1}}}); T.GAME.meta.seats.s0.bot=1; const r1=T.zoneList('s1','resource')[0]; T.setCard(r1,{ex:false}); for (const r of T.zoneList('s0','resource')) T.setCard(r,{ex:false}); out.push(ok(JSON.stringify(T.zAiPick({op:'exrres',s:'s0',ids:[...T.zoneList('s0','resource'),...T.zoneList('s1','resource')],e:{}}))===JSON.stringify([r1]),'Bot: with nothing of its own to ready, exhausts an opponent\'s resource')); T.GAME.meta.seats.s0.bot=0;
+// 7 Third Sister: each damaged unit's controller decides next
+PUT('s0','s0-w',WA,'ground'); T.setCard('s1-b',{d:0}); k=k0(); e=T.readFx("You may deal 2 damage to a unit. If you do, that unit's controller may deal 3 damage to a unit. If they do, that unit's controller may deal 4 damage to a unit."); T.applyFx2('s0',{...e,srcCtl:'s0'},'s1-b','Third Sister','s0-src'); await W(400);
+ts=T.pendingTrigs(); out.push(ok(ts.length===1&&ts[0].s==='s1','Third Sister: the damaged unit\'s controller chooses the 3 damage')); if(ts[0]){ T.clearTrig(ts[0].id); const fe=T.trigFx(ts[0]); T.applyFx2('s1',{...fe,srcCtl:'s1'},'s0-w',ts[0].n,ts[0].src); } await W(400);
+ts=T.pendingTrigs(); out.push(ok(ts.length===1&&ts[0].s==='s0'&&/4 damage/.test(ts[0].body),'Third Sister: then that unit\'s controller chooses the 4 damage')); clr();
+return out.join('\n');

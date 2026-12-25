@@ -1,0 +1,28 @@
+RES('s0',8); RES('s1',8); T.GAME.meta.seats.s1.bot=0; const ok=(c,m)=>c?'ok '+m:'FAIL '+m; const out=[]; const X=i=>T.inst(i); const deckOf=s=>T.GAME.seats[s].deck||[];
+const b0=T.GAME.seats.s0.base? Object.keys(T.GAME.seats.s0.cards).find(i=>T.GAME.seats.s0.cards[i].z==='base'):null; const b1=Object.keys(T.GAME.seats.s1.cards).find(i=>T.GAME.seats.s1.cards[i].z==='base');
+T.setCard(b0,{d:5}); T.setCard(b1,{d:0});
+// Coleman Trebor
+let e=T.readFx('Deal 1 damage to each enemy base. Heal 1 damage from your base for each damage dealt this way.'); T.applyFx2('s0',e,null,'Coleman','s0-x'); await W(300); for(const t of T.pendingTrigs()){ const f=T.trigFx(t); if(f&&f.k!=='none') T.applyFx2('s0',f,null,t.n,t.src); T.mp({trig:{[t.id]:null}}); } await W(200);
+out.push(ok((X(b1).d||0)===1,'coleman base hit')); out.push(ok((X(b0).d||0)===4,'coleman healed 1 (base d='+X(b0).d+')'));
+// Broken Horn conditions
+DECK('s1',[F('Wampa'),F('Wampa')]); PUT('s1','s1-h1',F('Wampa'),'hand'); PUT('s1','s1-h2',F('Wampa'),'hand');
+out.push(ok(T.evalCond('s0','you have fewer cards in hand than an opponent',null)===true,'fewer cards in hand'));
+// next unit gains keyword
+e=T.readFx('The next unit you play this phase gains Shielded for this phase.'); out.push(ok(e&&e.k==='nextkw','nextkw parse')); T.applyFx2('s0',e,null,'Sabine','s0-x'); await W(50); out.push(ok(T.GAME.meta.nextkw&&T.GAME.meta.nextkw.s0,'nextkw stored'));
+// each player chooses
+PUT('s0','s0-c1',V('Ground'),'ground'); PUT('s1','s1-c2',V('Ground'),'ground'); PUT('s1','s1-c3',V('Space'),'space');
+e=T.readFx('Each player chooses a unit they control. Defeat those units.'); out.push(ok(e&&e.k==='eachch'&&e.act==='defeat','eachch parse'));
+T.applyFx2('s0',e,null,'Shuttle','s0-x'); await W(150); let pk=T.GAME.meta.cpick; out.push(ok(pk&&pk.kind==='echpick'&&pk.s==='s0','s0 chooses first')); T.pickDone(pk,['s0-c1']); await W(250); pk=T.GAME.meta.cpick; out.push(ok(pk&&pk.s==='s1','s1 chooses next')); if(pk){ T.pickDone(pk,['s1-c2']); await W(300);} out.push(ok(X('s0-c1').z==='discard'&&X('s1-c2').z==='discard'&&X('s1-c3').z==='space','chosen units defeated'));
+// hand tuck
+PUT('s0','s0-h9',F('Wampa'),'hand'); e=T.readFx('Put a card from your hand on top of your deck.'); T.applyFx2('s0',e,null,'Vaughn','s0-x'); await W(150); pk=T.GAME.meta.cpick; if(pk) { T.pickDone(pk,['s0-h9']); await W(100);} out.push(ok(deckOf('s0')[0]==='s0-h9','hand card on top of deck'));
+// restock
+PUT('s1','s1-r1',F('Wampa'),'discard'); PUT('s1','s1-r2',F('Vanquish'),'discard');
+e=T.readFx("Choose up to 4 cards in a discard pile. Put them on the bottom of their owner's deck in a random order."); out.push(ok(e&&e.k==='restock','restock parse')); T.applyFx2('s0',e,null,'Restock','s0-x'); await W(150); pk=T.GAME.meta.cpick; if(pk){ T.pickDone(pk,['s1-r1','s1-r2']); await W(100);} out.push(ok(X('s1-r1').z==='deck'&&X('s1-r2').z==='deck','restock moved'));
+// shuffle discard
+PUT('s1','s1-r3',F('Wampa'),'discard'); e=T.readFx('Choose an opponent. They shuffle their discard pile and put it on the bottom of their deck.'); T.applyFx2('s0',e,null,'Parl','s0-x'); await W(100); out.push(ok(X('s1-r3').z==='deck','shuffle discard to bottom'));
+// no base heal
+e=T.readFx("Bases can't be healed for this phase."); T.applyFx2('s0',e,null,'Wolffe','s0-x'); await W(50); const dd=X(b0).d; T.applyFx2('s0',T.readFx('Heal 3 damage from your base.'),null,'Heal','s0-x'); await W(50); out.push(ok(X(b0).d===dd,'base heal blocked'));
+// tokmix / most power
+PUT('s0','s0-t1',F('Wampa'),'ground'); e=T.readFx('Give an Experience token to the friendly unit with the most power.'); T.applyFx2('s0',e,null,'Pryde','s0-x'); await W(50); out.push(ok((X('s0-t1').xp||0)===1,'most power gets Experience'));
+e=T.readFx('Choose a friendly unit and give 2 Experience tokens to it.'); out.push(ok(e&&e.k==='exp'&&e.n===2,'choose-and-give rewrite'));
+return out.join('\n');

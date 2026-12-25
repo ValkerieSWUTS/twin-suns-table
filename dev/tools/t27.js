@@ -1,0 +1,22 @@
+const { chromium } = require('playwright-core');
+(async () => { const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] }); const p = await b.newPage({ viewport: { width: 1500, height: 1000 } }); const errs = []; p.on('pageerror', e => errs.push(e.message));
+  await p.goto('http://127.0.0.1:8123/index.html#solo'); await p.waitForSelector('#sdeck'); await p.waitForTimeout(500);
+  await p.selectOption('#sn', '1'); await p.selectOption('#sai', 'hard'); await p.click('[data-act=solo]'); await p.waitForTimeout(1500);
+  await p.evaluate(() => { const T = window.__ts; T.mp({ paused: true, ai: 'hard' }); });
+  const setup = () => p.evaluate(() => { const T = window.__ts, C = T.CARDS; const F = (n, s) => C.find(c => c.n === n && (!s || c.s === s));
+    const g = C.find(c => c.t === 'Unit' && (c.ar || []).includes('Ground') && !c.tx && c.c <= 2);
+    const smug = C.find(c => c.t === 'Unit' && /(^|\n)Smuggle \[\{cost_\d+\}(\{\w+\})*\]/.test(c.tx || '') && c.p >= 3);
+    const plot = F('Dogmatic Shock Squad'); const arm = F('The Armorer', 'Steel Shapes Us'); const up = C.find(c => c.t === 'Upgrade' && c.c <= 3 && T.BY[c.id] && /Attach to/.test(c.tx || '') === false && (c.up || []).length && (c.up[0] + c.up[1]) >= 2);
+    const old = {}; for (const i in T.GAME.seats.s1.cards) if (!/base/.test(T.inst(i).z)) old[i] = { z: 'gone' }; T.sp('s1', { cards: old, deck: [] });
+    const cards = { 's1-LD': { c: arm.id, z: 'leader', k: T.nk(), side: 'L', ex: false, epic: false }, 's1-SG': { c: smug.id, z: 'resource', k: T.nk(), ex: false }, 's1-PL': { c: plot.id, z: 'resource', k: T.nk(), ex: false }, 's1-UP': { c: up.id, z: 'resource', k: T.nk(), ex: false } };
+    for (let i = 0; i < 10; i++) cards['s1-r' + i] = { c: g.id, z: 'resource', k: T.nk(), ex: false };
+    const deck = []; for (let i = 0; i < 6; i++) { cards['s1-d' + i] = { c: g.id, z: 'deck', k: T.nk() }; deck.push('s1-d' + i); }
+    T.sp('s1', { cards, deck }); T.mp({ phase: 'action', round: 1, active: 's1', status: 'playing', trig: null }); window.__n = { smug: smug.n, plot: plot.n, up: up.n }; });
+  const st = () => p.evaluate(() => { const T = window.__ts; const r = T.resCount('s1'); return { res: r.all + ' (' + r.ready + ' ready)', SG: T.inst('s1-SG').z, PL: T.inst('s1-PL').z, UP: T.inst('s1-UP').z + (T.inst('s1-UP').at ? '@' + T.inst('s1-UP').at : ''), deck: T.GAME.seats.s1.deck.length, LD: T.inst('s1-LD').z + '/' + T.inst('s1-LD').side }; });
+  const out = {}; await setup(); await p.waitForTimeout(200); out.names = await p.evaluate(() => window.__n);
+  out.smugMoves = await p.evaluate(() => { let r; window.__ts.withSeat('s1', () => { r = window.__ts.moves('s1').filter(m => m.from).map(m => m.kind + ':' + m.iid + ':' + m.cost + ':' + m.v.toFixed(1)); }); return r; });
+  await p.evaluate(() => { const T = window.__ts; T.withSeat('s1', () => { const m = T.moves('s1').find(m => m.from === 'smuggle'); if (m) T.aiExec('s1', m); }); }); await p.waitForTimeout(400); out.afterSmuggle = await st();
+  await p.evaluate(() => { const T = window.__ts; for (const i in T.GAME.seats.s1.cards) if (T.inst(i).z === 'resource') T.setCard(i, { ex: false }); T.withSeat('s1', () => T.aiExec('s1', { kind: 'deploy', iid: 's1-LD' })); }); await p.waitForTimeout(500); out.afterDeployPlot = await st();
+  await p.evaluate(() => { const T = window.__ts; for (const i in T.GAME.seats.s1.cards) if (T.inst(i).z === 'resource') T.setCard(i, { ex: false }); T.fire([{ src: 's1-LD', n: 'The Armorer', lab: 'Action', body: 'Play an upgrade from your resources on a unit that entered play this phase (paying its cost). If you do, resource the top card of your deck.' }], 's1'); }); await p.waitForTimeout(500); out.afterArmor = await st();
+  out.log = await p.evaluate(() => Object.values(window.__ts.GAME.log?.e || {}).sort((a, b) => a[0] - b[0]).slice(-12).map(x => x[2]));
+  out.errs = errs; console.log(JSON.stringify(out, null, 1)); await b.close(); })();

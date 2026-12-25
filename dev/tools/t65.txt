@@ -1,0 +1,43 @@
+const ok=(c,m)=>(c?'ok ':'FAIL ')+m; const out=[]; T.GAME.meta.seats.s1.bot=0; const X=i=>T.inst(i); const R=b=>T.readFx(b);
+const BM=F('Battlefield Marine'), WA=F('Wampa'); const B1=T.zoneList('s1','base')[0];
+const AP=async(b,t=null,src='s0-src',s='s0')=>{ const e=R(b); if(!e){ out.push('FAIL parse: '+b); return null; } T.applyFx2(s,{...e,srcCtl:s},t,'Test',src); await W(250); return e; };
+const PK=async(sel)=>{ const pk=T.GAME.meta.cpick; if(!pk) return null; T.pickDone(pk, typeof sel==='function'?sel(pk):sel); await W(300); return pk; };
+const clrT=()=>{ for (const t of T.pendingTrigs()) T.clearTrig(t.id); };
+PUT('s0','s0-src',BM,'ground'); PUT('s1','s1-w',WA,'ground'); RES('s0',8);
+// Exploit
+const BD=C.find(c=>/Battle Droid/.test(c.n)&&c.t==='Unit'&&c.tok)||null; const SEP=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Separatist')&&c.c>=5&&!/Exploit/.test(c.tx||''));
+PUT('s0','s0-sep',SEP,'hand'); out.push(ok(T.exploitN('s0',SEP,'s0-sep')===0,'Exploit: none without a grant'));
+await AP('The next Separatist card you play this phase gains Exploit 3.'); out.push(ok(T.exploitN('s0',SEP,'s0-sep')===3,'Count Dooku: next Separatist card gains Exploit 3'));
+const EXC=C.find(c=>c.t==='Unit'&&/(^|\n)Exploit \d/.test(c.tx||'')); if (EXC){ PUT('s0','s0-ex',EXC,'hand'); out.push(ok(T.exploitN('s0',EXC,'s0-ex')>=1,'Exploit keyword read from '+EXC.n)); }
+const e1=T.GAME.meta.cpick; PUT('s0','s0-t1',BM,'ground'); T.setCard('s0-t1',{tok:'battle droid'}); PUT('s0','s0-t2',BM,'ground'); T.setCard('s0-t2',{tok:'battle droid'});
+const plan=T.exploitPlan('s0','s0-sep',SEP.c,SEP.c-4); out.push(ok(plan&&plan.ids.every(i=>X(i).tok)&&plan.cost<SEP.c,'Exploit AI: defeats tokens first to cut the cost'));
+T.openPick({kind:'zpick',op:'exploit',s:'s0',own:'s0',ids:['s0-t1','s0-t2','s0-src'],elig:['s0-t1','s0-t2','s0-src'],min:0,max:3,may:true,e:{rest:'',srcCtl:'s0',card:'s0-sep'},srcName:SEP.n,src:'s0-sep',title:'x',note:'',z:null}); await W(150);
+const r0=T.readyRes('s0').length; const cst=T.costOf('s0',SEP,'s0-sep'); await PK(['s0-t1','s0-t2']); await W(300); clrT();
+out.push(ok(['ground','space'].includes(X('s0-sep').z)&&r0-T.readyRes('s0').length===Math.max(0,cst-4),'Exploit: 2 units defeated, costs 4 less ('+cst+'→'+(r0-T.readyRes('s0').length)+')'));
+out.push(ok(T.exploitN('s0',SEP,'s0-x')===0,'Count Dooku: the Exploit grant is used up'));
+const eD=R('Play a Separatist card from your hand. It gains Exploit 1 for this phase.'); out.push(ok(eD&&eD.k==='discwin'&&/Exploit 1/.test(eD.riders.kw||''),'Count Dooku leader: play a Separatist card with Exploit 1'));
+// Bossk
+const BK=C.find(c=>c.n==='Bossk'&&c.t==='Leader'&&/collect that bounty again/.test(c.b?.tx||c.tx||'')); if (BK){ PUT('s0','s0-bk',BK,'ground'); T.setCard('s0-bk',{side:'U'}); const n0=T.pendingTrigs().length; T.fireBounty([{src:'s1-w',n:'Bounty',lab:'Bounty',body:'Deal 1 damage to a unit.'}],'s0'); await W(200); const n1=T.pendingTrigs().length; T.fireBounty([{src:'s1-w',n:'Bounty',lab:'Bounty',body:'Deal 1 damage to a unit.'}],'s0'); await W(200); out.push(ok(n1-n0===2&&T.pendingTrigs().length-n1===1,'Bossk: collects a bounty again, once each round')); clrT(); T.setCard('s0-bk',{z:'discard'}); }
+// Sabé
+DECK('s1',[WA,BM,BM]); T.mp({lastpa:{a:'s0-src',t:B1,k:T.phaseKey(),cdb:3,bo:'s1'}}); await AP("Look at the top 2 cards of the defending player's deck. Discard 1 of those cards. (Put the other back on top.)"); const pS=T.GAME.meta.cpick; const aiS=pS?T.zAiPick(pS):[]; out.push(ok(pS&&pS.ids.length===2&&aiS.length===1&&T.inst(aiS[0]).c===WA.id,'Sabé AI: discards the better of the top 2')); await PK(aiS); out.push(ok(X(aiS[0]).z==='discard'&&T.GAME.seats.s1.deck.length===2,'Sabé: discards 1, the other stays on top'));
+// Invisible Hand
+const IH=C.find(c=>c.n==='The Invisible Hand'&&/printed/.test(c.tx||'')); const abs=T.abilitiesOf(IH.tx); out.push(ok(abs.some(a=>/use its printed "When Played" ability/.test(a.body)),'The Invisible Hand: full "When Played" ability text kept'));
+PUT('s0','s0-ih',IH,'ground'); await AP('You may use its printed "When Played" ability.',null,'s0-ih'); out.push(ok(T.pendingTrigs().some(t=>t.src==='s0-ih'&&/search the top 8/i.test(t.body)),'The Invisible Hand: uses its printed When Played ability')); clrT();
+// Dorsal Turret
+const DT=C.find(c=>c.n==='Dorsal Turret'); const VEH=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Vehicle')&&(c.ar||[]).includes('Ground')&&c.p>=1&&c.c<=4); PUT('s0','s0-v',VEH,'ground'); PUT('s0','s0-dt',DT,'up',{at:'s0-v'}); PUT('s1','s1-big',WA,'ground'); T.setCard('s1-big',{d:0,sh:0});
+out.push(ok(T.timedAbilities('s0-v','When this unit deals combat damage to a unit while attacking').length===1,'Dorsal Turret: attached unit gains the ability'));
+T.resolveAttack('s0-v','s1-big',1,0); await W(400); for (const t of T.pendingTrigs()) { const e=T.trigFx(t); if(!e){out.push('FAIL null fx: '+t.n+' | '+t.body); T.clearTrig(t.id); continue;} T.applyFx2(t.s,e,t.cref||'s1-big',t.n,t.src); T.clearTrig(t.id); } await W(300); out.push(ok(X('s1-big').z==='discard','Dorsal Turret: defeats the unit it damaged'));
+// Pryde
+const PR=C.find(c=>c.n==='Allegiant General Pryde'&&/indirect damage is dealt to a unit/.test(c.tx||'')); const UPN=C.find(c=>c.t==='Upgrade'&&!c.u&&c.up&&!/Attach to a/.test(c.tx||'')); PUT('s0','s0-pr',PR,'ground'); PUT('s1','s1-w2',WA,'ground'); PUT('s1','s1-up',UPN,'up',{at:'s1-w2'});
+T.resolveIndirect({o:'s1',by:'s0',n:1,nm:'Test'},{'s1-w2':1},'Test'); await W(300); const tP=T.pendingTrigs().find(t=>t.src==='s0-pr'); out.push(ok(!!tP,'Allegiant General Pryde: reacts to indirect damage on a unit'));
+if (tP){ const e=T.trigFx(tP); if(!e) out.push('FAIL null fx Pryde: '+tP.body); else { T.applyFx2(tP.s,e,null,tP.n,tP.src); T.clearTrig(tP.id); await W(200); const pk=T.GAME.meta.cpick; out.push(ok(pk&&pk.ids.includes('s1-up'),'Pryde: may defeat a non-unique upgrade on it')); await PK(['s1-up']); out.push(ok(X('s1-up').z==='discard','Pryde: the upgrade is defeated')); } }
+clrT();
+// Eject
+const PIL=C.find(c=>c.t==='Unit'&&/Piloting/.test(c.ax||'')); PUT('s1','s1-veh',VEH,'space'); PUT('s1','s1-pil',PIL,'up',{at:'s1-veh'}); T.setCard('s1-pil',{pil:true}); DECK('s0',[BM,BM]); const h0=T.zoneList('s0','hand').length;
+await AP('Detach a Pilot upgrade, move it to the ground arena as a unit, and exhaust it. Draw a card.'); const pE=T.GAME.meta.cpick; out.push(ok(pE&&T.zAiPick(pE)[0]==='s1-pil','Eject AI: picks the enemy pilot')); await PK(['s1-pil']); await W(200);
+out.push(ok(X('s1-pil').z==='ground'&&X('s1-pil').ex&&T.zoneList('s0','hand').length===h0+1,'Eject: pilot becomes an exhausted ground unit, draw a card'));
+// Watch This
+clrT(); PUT('s1','s1-g1',BM,'ground'); PUT('s1','s1-g2',WA,'ground'); PUT('s1','s1-s1',VEH,'space'); for (const i of ['s1-g1','s1-g2','s1-s1']) T.setCard(i,{ex:false});
+await AP("Return a non-leader unit that costs 6 or less to its owner's hand. Exhaust each other enemy unit in the same arena.",'s1-g1'); await W(300); for (const t of T.pendingTrigs()) { const e=T.trigFx(t); if(!e){out.push('FAIL null fx: '+t.n+' | '+t.body); T.clearTrig(t.id); continue;} T.applyFx2(t.s,e,null,t.n,t.src); T.clearTrig(t.id);} await W(300);
+out.push(ok(X('s1-g1').z==='hand'&&X('s1-g2').ex&&!X('s1-s1').ex,'Watch This: exhausts only enemies in the bounced unit\'s arena'));
+return out.join('\n');

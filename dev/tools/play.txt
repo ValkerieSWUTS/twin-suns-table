@@ -1,0 +1,14 @@
+const L=__L__; const res=[]; T.GAME.meta.seats.s0.bot=1; T.GAME.meta.seats.s1.bot=1; T.GAME.meta.ai='hard';
+const U=(f)=>C.filter(c=>c.t==='Unit'&&!c.tok&&f(c)); const pick=(a,i)=>a[i%a.length];
+const G1=U(c=>(c.ar||[]).includes('Ground')&&c.c<=4&&c.h>=3), S1=U(c=>(c.ar||[]).includes('Space')&&c.c<=4&&c.h>=3);
+for (const [n,s,lab,body,w] of L) { CLR(); const card=C.find(c=>c.n===n&&(!s||c.s===s))||F(n);
+  const deck=[...C.filter(c=>c.t==='Unit'&&c.c>=6).slice(0,2),...C.filter(c=>c.t==='Unit'&&c.c%2===1).slice(0,3),...C.filter(c=>c.t==='Event').slice(0,3)];
+  DECK('s0',deck); DECK('s1',[...deck].reverse()); RES('s0',6); RES('s1',6);
+  PUT('s0','s0-g1',pick(G1,3),'ground'); PUT('s0','s0-s1',pick(S1,2),'space'); PUT('s1','s1-g1',pick(G1,7),'ground',{d:1}); PUT('s1','s1-g2',pick(G1,9),'ground',{ex:true}); PUT('s1','s1-s1',pick(S1,5),'space',{d:2});
+  const UPG=C.find(c=>c.t==='Upgrade'&&c.c<=2), HE=C.find(c=>c.t==='Unit'&&(c.as||[]).includes('Heroism')), AG=C.find(c=>c.t==='Unit'&&(c.as||[]).includes('Aggression')), VI=C.find(c=>c.t==='Unit'&&(c.as||[]).includes('Villainy')); PUT('s0','s0-h1',UPG,'hand'); PUT('s0','s0-h2',HE,'hand'); PUT('s0','s0-h3',AG,'hand'); PUT('s0','s0-h4',VI,'hand'); let src='s0-src'; const t=card.t; if (t==='Unit'||t==='Leader') PUT('s0',src,card,(card.ar||[]).includes('Space')&&!(card.ar||[]).includes('Ground')?'space':'ground'); else if (t==='Upgrade') PUT('s0',src,card,'up',{at:'s0-g1'}); else PUT('s0',src,card,'discard');
+  const l0=Object.keys(T.GAME.log?.e||{}).length; T.fire([{src,n:card.n,lab,body}],'s0'); await W(2500);
+  const lg=Object.values(T.GAME.log?.e||{}).sort((a,b)=>a[0]-b[0]).slice(l0).map(x=>x[2]).filter(x=>!/readies everything|keeps|draws 6/.test(x));
+  res.push('## '+n+' | '+lab+'\n   '+lg.slice(0,8).join('\n   ')+(T.pendingTrigs().length?'\n   PENDING '+T.pendingTrigs().map(x=>x.lab+': '+x.body.slice(0,60)).join(' / '):'')+(T.GAME.meta.cpick?'\n   PICK open':''));
+  for (const x of T.pendingTrigs()) T.clearTrig(x.id); T.mp({cpick:null,cpq:[]});
+}
+return res.join('\n');

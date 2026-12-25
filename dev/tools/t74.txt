@@ -1,0 +1,45 @@
+const out=[]; T.GAME.meta.seats.s1.bot=0; T.GAME.meta.seats.s0.bot=0; const X=i=>T.inst(i);
+const k0=()=>Object.keys(T.GAME.log?.e||{}).length; const LG=k=>Object.values(T.GAME.log?.e||{}).sort((a,b)=>a[0]-b[0]).slice(k).map(x=>x[2]).join(' | ');
+const RT=async()=>{ for (let g=0; g<6; g++) { const ts=T.pendingTrigs(); const pk=T.GAME.meta.cpick; if(pk){ const s=T.zAiPick?T.zAiPick(pk):null; T.pickDone(pk, s||pk.ids.slice(0,1)); await W(400); continue; } if(!ts.length) break; const t=ts[0]; T.clearTrig(t.id); let f=null; try{f=T.trigFx(t);}catch(e){} T.aiResolveTrig(t); await W(500); } };
+const GO=async(name,src,body,lab='Test')=>{ const k=k0(); T.fire([{src,n:name,lab,body}],'s0'); await W(500); await RT();  };
+const BM=F('Battlefield Marine'), WA=F('Wampa'); RES('s0',10); T.mp({active:'s0',phase:'action'});
+const BY0=c=>c.t==='Unit'; const card=n=>C.find(c=>c.n===n); const tx=(n,re)=>{ const t=card(n).tx; const m=t.match(re); return m?m[1]:t; };
+PUT('s0','s0-src',BM,'ground'); PUT('s1','s1-a',BM,'ground'); PUT('s1','s1-w',WA,'ground');
+const ok=(c,m)=>(c?'ok ':'FAIL ')+m; const R0=()=>{ for (const s of ['s0','s1']) for (const z of ['ground','space']) for (const i of T.zoneList(s,z)) T.sp(s,{cards:{[i]:{...X(i),z:'discard'}}}); };
+const TOP=(c,id)=>{ PUT('s0',id,c,'deck'); T.sp('s0',{deck:[id,...(T.GAME.seats.s0.deck||[]).filter(i=>i!==id)]}); };
+// Nothing Left to Fear
+R0(); PUT('s0','s0-n1',BM,'ground'); PUT('s1','s1-n2',WA,'ground'); const BIG=C.find(c=>c.t==='Unit'&&c.p>=7&&(c.ar||[]).includes('Ground')&&BY0(c)); PUT('s1','s1-n3',BIG,'ground');
+T.fire([{src:'s0-nl',n:'NLTF',lab:'Event',body:card('Nothing Left to Fear').tx}],'s0'); await W(400); let t=T.pendingTrigs()[0]; T.clearTrig(t.id); T.applyFx2('s0',T.trigFx(t),'s0-n1','NLTF','s0-nl'); await W(500); t=T.pendingTrigs()[0]; let tg=t?T.fxTargets(T.trigFx(t),'s0','s0-nl'):[]; out.push(ok(tg.includes('s1-n2')&&!tg.includes('s1-n3'),'Nothing Left to Fear: may defeat power 5 or less, not the 7+ unit ('+tg.join(',')+')')); if(t) T.clearTrig(t.id);
+// Kylo
+R0(); PUT('s0','s0-k1',BM,'ground'); const VIL=C.find(c=>c.t==='Unit'&&(c.as||[]).includes('Villainy')&&(c.ar||[]).includes('Ground')); PUT('s0','s0-k2',VIL,'ground'); const KB="Give a unit +2/+0 for this phase. If it’s a non-{villainy}unit, also give an Experience token to it.";
+let e=T.readFx(KB); T.applyFx2('s0',{...e,srcCtl:'s0'},'s0-k1','Kylo','s0-k2'); await W(500); await RT(); out.push(ok(X('s0-k1').xp===1,'Kylo: non-Villainy unit gets +2/+0 and an Experience'));
+e=T.readFx(KB); T.applyFx2('s0',{...e,srcCtl:'s0'},'s0-k2','Kylo','s0-k2'); await W(500); await RT(); out.push(ok(!X('s0-k2').xp,'Kylo: Villainy unit gets no Experience'));
+// Morgan Tales
+R0(); PUT('s0','s0-src',BM,'ground'); const MT="Reveal the top card of your deck. If it costs 6 or more, draw it. Otherwise, discard it.";
+TOP(C.find(c=>c.t==='Unit'&&c.c>=6),'s0-m1'); await GO('Morgan','s0-src',MT,'On Attack'); out.push(ok(X('s0-m1').z==='hand','Morgan Elsbeth: 6+ cost is drawn'));
+TOP(BM,'s0-m2'); await GO('Morgan','s0-src',MT,'On Attack'); out.push(ok(X('s0-m2').z==='discard','Morgan Elsbeth: cheaper card is discarded'));
+// Local Support
+const LS="Reveal the top card of your deck. If it shares a trait with a friendly unit, draw it."; TOP(BM,'s0-l1'); await GO('Local Support','s0-src',LS,'When Played'); out.push(ok(X('s0-l1').z==='hand','Local Support: shares a trait, drawn'));
+TOP(WA,'s0-l2'); await GO('Local Support','s0-src',LS,'When Played'); out.push(ok(X('s0-l2').z==='deck'&&T.GAME.seats.s0.deck[0]==='s0-l2','Local Support: no shared trait, stays on top'));
+// Boba
+const BF=C.find(c=>c.n==='Boba Fett'&&c.s==='Feared Bounty Hunter'), TR=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Transport')), BB="You may deal 1 damage to a unit. If attached unit is a Transport, you may deal 2 damage instead.";
+R0(); PUT('s0','s0-b1',BM,'ground'); PUT('s0','s0-bf1',BF,'up',{at:'s0-b1'}); PUT('s1','s1-bt',C.find(c=>c.t==='Unit'&&c.h>=6&&(c.ar||[]).includes('Ground')),'ground'); let k=k0(); await GO('Boba','s0-bf1',BB,'When played as an upgrade'); out.push(ok(/: 1 damage to/.test(LG(k)),'Boba Fett: 1 damage on a non-Transport'));
+PUT('s0','s0-b2',TR,'space'); PUT('s0','s0-bf2',BF,'up',{at:'s0-b2'}); k=k0(); await GO('Boba','s0-bf2',BB,'When played as an upgrade'); out.push(ok(/: 2 damage to/.test(LG(k)),'Boba Fett: 2 damage on a Transport'));
+// Shin Hati non-combat vs combat
+const SH=C.find(c=>c.n==="Shin Hati's Fiend Fighter"); R0(); PUT('s1','s1-h1',BM,'ground'); PUT('s1','s1-sh1',SH,'space'); T.GAME.meta.seats.s1.bot=1; T.defeat('s1-sh1'); await W(1200); out.push(ok((X('s1-h1').adv||0)===3,'Shin Hati: defeated by an ability, 3 Advantage ('+X('s1-h1').adv+')'));
+R0(); PUT('s1','s1-h2',BM,'ground'); PUT('s1','s1-sh2',SH,'space'); PUT('s0','s0-x1',C.find(c=>c.t==='Unit'&&(c.ar||[]).includes('Space')&&c.p>=5),'space'); T.startAttack('s0-x1','s1-sh2',T.simAttack('s0-x1','s1-sh2')); await W(1500); out.push(ok((X('s1-h2').adv||0)===2,'Shin Hati: defeated in combat, 2 Advantage ('+X('s1-h2').adv+')')); T.GAME.meta.seats.s1.bot=0;
+// Attack From All Sides
+R0(); PUT('s0','s0-a1',BM,'ground'); PUT('s1','s1-at',C.find(c=>c.t==='Unit'&&c.h>=7&&(c.ar||[]).includes('Ground')),'ground'); k=k0(); await GO('AFAS','s0-af',card('Attack From All Sides').tx); out.push(ok(/: 3 damage/.test(LG(k)),'Attack From All Sides: 3 damage with 2 aspects'));
+for (const [i,a] of [['s0-a2','Aggression'],['s0-a3','Vigilance'],['s0-a4','Cunning']]) PUT('s0',i,(C.find(c=>c.t==='Unit'&&(c.as||[]).length===1&&c.as[0]===a&&(c.ar||[]).includes('Ground'))||C.find(c=>c.t==='Unit'&&(c.as||[]).includes(a)&&(c.ar||[]).includes('Ground'))),'ground'); T.setCard('s1-at',{d:0}); k=k0(); await GO('AFAS','s0-af',card('Attack From All Sides').tx); out.push(ok(/: 5 damage/.test(LG(k)),'Attack From All Sides: 5 damage with 4+ aspects'));
+// Fateful Goodbye
+const FG=card('Fateful Goodbye').tx; R0(); PUT('s0','s0-f1',BM,'ground'); T.mp({ph:null}); k=k0(); await GO('Fateful','s0-fg',FG); out.push(ok(!(X('s0-f1').adv)&&!T.pendingTrigs().length,'Fateful Goodbye: nothing when no friendly unit left play'));
+PUT('s0','s0-f2',WA,'ground'); T.defeat('s0-f2'); await W(400); await GO('Fateful','s0-fg',FG); out.push(ok((X('s0-f1').adv||0)===3,'Fateful Goodbye: 3 Advantage after a unit left play'));
+// Ebon Hawk bot
+R0(); const EH=C.find(c=>c.n==='Ebon Hawk'); PUT('s0','s0-eh',EH,'space'); for (const i of T.zoneList('s0','hand')) T.sp('s0',{cards:{[i]:{...X(i),z:'discard'}}}); PUT('s0','s0-eh1',C.find(c=>(c.as||[]).includes('Heroism')&&(c.as||[]).length===1),'hand'); PUT('s0','s0-eh2',C.find(c=>(c.as||[]).includes('Villainy')&&(c.as||[]).length===1),'hand');
+PUT('s1','s1-ed',C.find(c=>c.t==='Unit'&&(c.ar||[]).includes('Space')&&c.h>=6),'space'); T.GAME.meta.seats.s0.bot=1; T.mp({active:'s1'}); k=k0(); T.startAttack('s0-eh','s1-ed',T.simAttack('s0-eh','s1-ed')); await W(2500); T.GAME.meta.seats.s0.bot=0; T.mp({active:'s0'});
+const L=LG(k); out.push(ok(/gets \+2\/\+0 for this attack/.test(L)&&/defender gets -4/.test(L)&&L.indexOf('+2/+0 for this attack')<L.indexOf('attacks '),'Ebon Hawk: discloses both, both bonuses land before damage'));
+// Helix
+const HB="If an opponent controls a space unit, give a Shield token to this unit. Otherwise, give 2 Advantage tokens to this unit."; R0(); PUT('s0','s0-hx',BM,'space'); await GO('Helix','s0-hx',HB,'When Played'); out.push(ok(X('s0-hx').adv===2&&!X('s0-hx').sh,'Helix: no enemy space unit, 2 Advantage'));
+PUT('s1','s1-hs',C.find(c=>c.t==='Unit'&&(c.ar||[]).includes('Space')),'space'); T.setCard('s0-hx',{adv:0}); await GO('Helix','s0-hx',HB,'When Played'); out.push(ok(X('s0-hx').sh===1&&!X('s0-hx').adv,'Helix: enemy space unit, a Shield'));
+
+return out.join('\n');

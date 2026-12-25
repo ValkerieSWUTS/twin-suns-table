@@ -1,0 +1,31 @@
+RES('s0',8); RES('s1',8); T.GAME.meta.seats.s1.bot=0; const ok=(c,m)=>c?'ok '+m:'FAIL '+m; const out=[]; const X=i=>T.inst(i);
+PUT('s0','s0-a1',V('Ground'),'ground'); PUT('s0','s0-a2',V('Ground'),'ground'); PUT('s1','s1-b1',V('Ground'),'ground'); PUT('s1','s1-b2',V('Space'),'space');
+// pick2 damage each
+let e=T.readFx('Choose a friendly unit and an enemy unit in the same arena. If you do, deal 3 damage to each of them.'); out.push(ok(e&&e.k==='pick2'&&e.same,'pick2 parse'));
+T.applyFx2('s0',e,'s0-a1','FFWF','s0-a2'); await W(200); const tr=T.pendingTrigs()[0]; out.push(ok(tr&&tr.fx&&tr.fx.step===2,'second pick asked'));
+out.push(ok(T.fxTargets(tr.fx,'s0','s0-a2').every(i=>X(i).z==='ground'&&i.startsWith('s1')),'second targets: enemy same arena'));
+T.applyFx2('s0',tr.fx,'s1-b1','FFWF','s0-a2'); T.mp({trig:{[tr.id]:null}}); await W(200); out.push(ok((X('s0-a1').d||0)===3||X('s0-a1').z==='discard','friendly took 3')); out.push(ok((X('s1-b1').d||0)===3||X('s1-b1').z==='discard','enemy took 3'));
+// swap control
+PUT('s0','s0-a3',V('Ground'),'ground'); PUT('s1','s1-b3',V('Ground'),'ground');
+e=T.readFx('Choose a friendly non-leader unit and an enemy non-leader unit. Exchange control of those units.'); T.applyFx2('s0',{...e,step:2,first:'s0-a3'},'s1-b3','Swap',null); await W(100);
+out.push(ok(X('s0-a3').ctrl==='s1'&&X('s1-b3').ctrl==='s0','swap control'));
+// marks
+e=T.readFx('Choose a unit. It can\'t be attacked this phase.'); T.applyFx2('s0',e,'s0-a2','Hide',null); await W(50); out.push(ok(!T.targets('s1-b1').includes('s0-a2'),'cannot be attacked'));
+e=T.readFx('Choose an enemy unit. For this phase, that unit can\'t deal combat damage.'); out.push(ok(e&&e.k==='mark'&&e.mk==='nocd','nocd parse'));
+e=T.readFx('Choose a non-Vehicle unit. It doesn\'t ready during the next regroup phase.'); out.push(ok(e&&e.mk==='nord','nord parse'));
+// bond
+PUT('s0','s0-h1',F('Huyang'),'ground'); e=T.readFx('Choose another friendly unit. While this unit is in play, the chosen unit gets +2/+2.'); const p0=T.stats('s0-a2').p; T.applyFx2('s0',e,'s0-a2','Huyang','s0-h1'); await W(50);
+out.push(ok(T.stats('s0-a2').p===p0+2,'bond +2')); T.defeat('s0-h1'); await W(300); out.push(ok(T.stats('s0-a2').p===p0,'bond ends when source leaves'));
+// aspect buff
+e=T.readFx('Choose an aspect. Give each enemy unit with that aspect –2/–2 for this phase.'); out.push(ok(e&&e.k==='aspbuff','aspbuff parse'));
+// top/bottom
+e=T.readFx('Choose a non-leader unit. Its owner puts it on the top or bottom of their deck.'); T.applyFx2('s0',e,'s1-b2','New Tactics',null); await W(200); const tb=T.pendingTrigs().find(t=>t.fx&&t.fx.k==='topbot2'); out.push(ok(tb&&tb.s==='s1','owner asked top/bottom'));
+T.applyFx2('s1',tb.fx,'no','New Tactics',null); T.mp({trig:{[tb.id]:null}}); await W(100); out.push(ok(X('s1-b2').z==='deck'&&T.GAME.seats.s1.deck.slice(-1)[0]==='s1-b2','went to bottom'));
+// focus fire, opponent wipe
+e=T.readFx('Choose an opponent. Defeat each unit that player controls.'); out.push(ok(e&&e.k==='oppact','oppact parse'));
+T.applyFx2('s0',e,null,'Invasion',null); await W(300); out.push(ok(!T.unitsOf('s1').filter(u=>T.ctrlOf?true:true).some(u=>u.x.ctrl!=='s0'&&u.iid.startsWith('s1')&&['ground','space'].includes(u.x.z)&&!u.x.ctrl),'wipe'));
+// for each
+PUT('s0','s0-f1',V('Ground'),'ground'); const fe=T.readFx('Give an Experience token to this unit for each enemy unit.'); const en=T.unitsOf('s1').filter(u=>['ground','space'].includes(u.x.z)).length; T.applyFx2('s0',fe,null,'FE','s0-f1'); await W(100); out.push(ok((X('s0-f1').xp||0)===en,'exp for each enemy unit: '+X('s0-f1').xp+' of '+en));
+const before=T.zoneList('s0','hand').length; DECK('s0',[V('Space'),V('Space'),V('Space')]); T.fire([{src:'s0-f1',n:'FE2',lab:'When Played',body:'For each opponent, draw a card.'}],'s0'); await W(300);
+const cr0=T.GAME.seats.s0.credits||0; T.fire([{src:'s0-f1',n:'FE3',lab:'When Played',body:'For each friendly exhausted unit, create a Credit token.'}],'s0'); await W(300); out.push(ok((T.GAME.seats.s0.credits||0)>=cr0,'leading for-each fires'));
+return out.concat(LOG(4));

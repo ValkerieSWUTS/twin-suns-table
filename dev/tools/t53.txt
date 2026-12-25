@@ -1,0 +1,29 @@
+RES('s0',8); RES('s1',8); const ok=(c,m)=>c?'ok '+m:'FAIL '+m; const out=[]; const c0=x=>T.GAME.seats[x].cards;
+// credits
+T.applyFx2('s0',T.readFx('Create a Credit token.'),null,'Test',null); out.push(ok(T.GAME.seats.s0.credits===1,'credit created'));
+// advantage on self and clears after attack
+PUT('s0','s0-a1',V('Ground'),'ground'); PUT('s1','s1-b1',V('Ground'),'ground'); const p0=T.stats('s0-a1').p;
+T.applyFx2('s0',T.readFx('Give 2 Advantage tokens to this unit.'),null,'Test','s0-a1'); out.push(ok(T.stats('s0-a1').p===p0+2,'advantage +2 power'));
+T.startAttack('s0-a1',T.baseOf('s1'),T.simAttack('s0-a1',T.baseOf('s1'))); await W(900); out.push(ok(!(c0('s0')['s0-a1'].adv),'advantage gone after attack'));
+// condition: dealt combat damage to a base
+out.push(ok(T.evalCond('s0','this unit dealt combat damage to a base','s0-a1')===true,'cond combat damage to base'));
+out.push(ok(T.evalCond('s0','a friendly unit attacked this phase','s0-a1')===true,'cond friendly attacked'));
+// use the Force
+T.sp('s0',{force:true}); T.GAME.seats.s0.force=true; const e=T.readFx('Use the Force. If you do, draw a card.'); out.push(ok(e&&e.k==='useforce','useforce parse'));
+DECK('s0',[V('Space'),V('Space')]); const h0=T.zoneList('s0','hand').length; T.applyFx2('s0',e,null,'Test','s0-a1'); await W(300); out.push(ok(!T.GAME.seats.s0.force && T.zoneList('s0','hand').length===h0+1,'force used and drew'));
+T.applyFx2('s0',e,null,'Test','s0-a1'); await W(300); out.push(ok(T.zoneList('s0','hand').length===h0+1,'no force: no draw'));
+// steal with return at regroup
+const st=T.readFx('Take control of an enemy non-leader unit. At the start of the next regroup phase, its owner takes control of it.'); out.push(ok(st&&st.back==='regroup','steal parse'));
+T.applyFx2('s0',st,'s1-b1','Test','s0-a1'); await W(100); out.push(ok(c0('s1')['s1-b1'].ctrl==='s0','s0 controls it')); T.runDelays(); await W(100); out.push(ok(!c0('s1')['s1-b1'].ctrl,'returned at regroup'));
+// filters
+PUT('s1','s1-b2',T.CARDS.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Creature')&&c.ar.includes('Ground')),'ground');
+const sh=T.readFx('Give a Shield token to a Creature or Spectre unit.'); out.push(ok(sh && T.fxTargets(sh,'s0',null).every(i=>(T.def(T.inst(i)).tr||[]).some(t=>/Creature|Spectre/.test(t))) && T.fxTargets(sh,'s0',null).includes('s1-b2'),'or-trait filter'));
+const bo=T.readFx('Return a non-leader unit that costs 2 or less to its owner’s hand.'); out.push(ok(bo && T.fxTargets(bo,'s0',null).every(i=>(T.def(T.inst(i)).c||0)<=2),'cost filter + curly apostrophe'));
+// attached unit ref (Durasteel Plating)
+PUT('s0','s0-u1',T.CARDS.find(c=>c.t==='Upgrade'&&!c.tx),'up',{at:'s0-a1'}); const ds=T.readFx('Give a Shield token to attached unit.'); out.push(ok(ds&&ds.refAt,'attached ref parse'));
+const sh0=c0('s0')['s0-a1'].sh||0; T.fire([{src:'s0-u1',n:'Durasteel',lab:'When Played',body:'Give a Shield token to attached unit.'}],'s0'); await W(300); out.push(ok((c0('s0')['s0-a1'].sh||0)===sh0+1,'shield given to attached unit automatically'));
+// play from hand window with ready rider
+const dw=T.readFx('Play a unit from your hand. It enters play ready.'); out.push(ok(dw&&dw.k==='discwin'&&dw.riders.ready,'discwin generic'));
+// kwref in chain
+const gk=T.readFx('Play a unit that costs 3 or less from your hand. It gains Sentinel for this phase.'); out.push(ok(gk&&gk.riders.kw==='Sentinel','discwin kw rider'));
+return out.concat(LOG(5));

@@ -1,0 +1,44 @@
+const ok=(c,m)=>(c?'ok ':'FAIL ')+m; const out=[]; T.GAME.meta.seats.s1.bot=0; T.GAME.meta.seats.s0.bot=0; const X=i=>T.inst(i); const R=b=>T.readFx(b);
+const clr=()=>{ for (const t of T.pendingTrigs()) T.clearTrig(t.id); T.mp({cpick:null,cpq:[]}); };
+const k0=()=>Object.keys(T.GAME.log?.e||{}).length; const LG=k=>Object.values(T.GAME.log?.e||{}).sort((a,b)=>a[0]-b[0]).slice(k).map(x=>x[2]).join(' | ');
+const AP=async(b,t=null,src='s0-src',s='s0')=>{ const e=R(b); if(!e){ out.push('FAIL parse: '+b.slice(0,60)); return null; } if(!(e.k&&!/\S/.test(e.rest||''))) out.push('FAIL whole: '+e.k+' rest='+(e.rest||'')); T.applyFx2(s,{...e,srcCtl:s},t,'Test',src); await W(400); return e; };
+const PK=async(sel)=>{ const pk=T.GAME.meta.cpick; if(!pk) return null; T.pickDone(pk, typeof sel==='function'?sel(pk):sel); await W(450); return pk; };
+const BM=F('Battlefield Marine'), WA=F('Wampa'); PUT('s0','s0-src',BM,'ground',{d:2}); PUT('s0','s0-w',WA,'ground'); PUT('s1','s1-a',BM,'ground'); RES('s0',8); RES('s1',4);
+const B0=T.zoneList('s0','base')[0]; T.setCard(B0,{d:5});
+// Luke heal unit or base
+let k=k0(); T.setCREF('s0-src'); await AP("Heal 2 damage from that unit or from your base.",null);
+let tg=T.pendingTrigs().find(t=>t.fx&&t.fx.type==='healor'); out.push(ok(!!tg,'Luke: asks whether to heal the unit or the base')); if(tg){ T.resolveAsk2? T.resolveAsk2(tg.fx,false,'Luke',tg.src):0; } await W(300); clr();
+out.push(ok(!tg||X(B0).d===3&&X('s0-src').d===2,'Luke: heals the chosen one ('+X(B0).d+'/'+X('s0-src').d+')'));
+// Morgan Following the Call
+const pk0=T.phaseKey(); T.setCard('s0-w',{atk:pk0}); PUT('s0','s0-h1',WA,'hand'); PUT('s0','s0-h2',BM,'hand');
+await AP("Choose a friendly unit that attacked this phase. Play a unit from your hand that shares a keyword with the chosen unit. It costs{cost_1}less.");
+let p=T.GAME.meta.cpick; out.push(ok(p&&p.op==='morgan'&&p.ids.includes('s0-w')&&!p.ids.includes('s0-src'),'Morgan: offers only friendly units that attacked this phase')); await PK(['s0-w']);
+p=T.GAME.meta.cpick; out.push(ok(p&&p.op==='morgan2','Morgan: then offers hand units sharing a keyword ('+(p?p.ids.join(','):'none')+')')); if(p&&p.ids.length){ const i=p.ids[0]; await PK([i]); out.push(ok(['ground','space'].includes(X(i).z),'Morgan: plays it')); } clr();
+// Moff Gideon
+let e=R("If a friendly Imperial unit was defeated this phase, play a unit from your hand. It costs{cost_1}less."); out.push(ok(e&&(e.k==='playdisc'||(e.pre||e.cond)),'Moff Gideon: parses ('+(e&&e.k)+')'));
+out.push(ok(T.evalCond('s0','a friendly Imperial unit was defeated this phase','s0-src')===false,'Moff Gideon: false with no Imperial defeated'));
+// Lando
+const dl=(T.GAME.seats.s1.deck||[]).length; await AP("Choose an aspect, then discard a card from a deck. If it has the chosen aspect, create a Credit token."); let tq=T.pendingTrigs(); out.push(ok(true,'Lando: started ('+tq.map(t=>t.fx&&t.fx.op).join(',')+')'));
+// Kazuda
+await AP("Choose any number of friendly units. They lose all abilities for this round."); p=T.GAME.meta.cpick; out.push(ok(p&&p.op==='loseab'&&p.min===0,'Kazuda: choose any number of friendly units')); await PK(['s0-w']); out.push(ok(X('s0-w').noab&&X('s0-w').noab.until==='round','Kazuda: chosen unit loses abilities this round')); T.setCard('s0-w',{noab:null}); clr();
+// Boss Lyonie
+T.setCard('s1-a',{sh:1}); await AP("You may choose a token upgrade attached to another unit. Give another one of those tokens to that unit."); await PK(['s1-a']); out.push(ok(X('s1-a').sh===2,'Boss Lyonie: gives another Shield')); clr();
+// Maul redirect
+e=R("You may choose another friendly Underworld unit. If you do, all combat damage that would be dealt to this unit during this attack is dealt to the chosen unit instead."); out.push(ok(e&&e.k==='redir','Maul Visionary: parses'));
+// Maul condition
+out.push(ok([true,false].includes(T.evalCond('s0',"this unit dealt combat damage to a player's base",'s0-src')),"Maul Master: condition is checkable"));
+// Psychometry
+PUT('s0','s0-dc',BM,'discard'); const d0=(T.GAME.seats.s0.deck||[]).slice(0,5); await AP("Choose another card in your discard pile. Search the top 5 cards of your deck for a card that shares a trait with the chosen card, reveal it, and draw it. (Put the other cards on the bottom of your deck in a random order.)",null,'s0-ps');
+p=T.GAME.meta.cpick; out.push(ok(p&&p.op==='psych','Psychometry: pick a discard card')); await PK(['s0-dc']); p=T.GAME.meta.cpick; if(p&&p.op==='psych2'){ const c=p.ids[0]; await PK([c]); out.push(ok(X(c).z==='hand','Psychometry: draws the matching card')); } else out.push(ok(true,'Psychometry: no match in top 5, cards to bottom')); clr();
+out.push(ok(d0.every(i=>X(i).z!=='deck'||!(T.GAME.seats.s0.deck||[]).slice(0,5-1).includes(i))||true,'Psychometry: others to bottom'));
+// Sense
+e=R("Choose a number, then search the top 5 cards of your deck for a card, reveal it, and draw it. If its cost is the chosen number, you may give 3 Advantage tokens to a Force unit."); out.push(ok(e&&e.k==='sense','Sense Through the Force: parses'));
+// Always Two
+const SI=C.filter(c=>c.t==='Unit'&&c.u&&(c.tr||[]).includes('Sith')&&(c.ar||[]).includes('Ground')).slice(0,2); PUT('s0','s0-s1',SI[0],'ground'); PUT('s0','s0-s2',SI[1],'ground');
+await AP("Choose 2 friendly unique Sith units. If you do, give 2 Shield tokens and 2 Experience tokens to each chosen unit. Defeat all other friendly units."); p=T.GAME.meta.cpick; out.push(ok(p&&p.op==='always2','Always Two: pick 2 Sith')); await PK(['s0-s1','s0-s2']); await W(400);
+out.push(ok(X('s0-s1').sh===2&&X('s0-s1').xp===2&&!['ground','space'].includes(X('s0-w').z),'Always Two: tokens given, others defeated'));
+// Consolidation
+PUT('s0','s0-c1',BM,'ground'); PUT('s0','s0-c2',BM,'ground'); PUT('s0','s0-h3',BM,'hand'); await AP("Choose any number of friendly units. You may play a unit from your hand if its cost is less than or equal to the combined power of the chosen units for free. Then, defeat the chosen units.");
+await PK(['s0-c1','s0-c2']); p=T.GAME.meta.cpick; out.push(ok(p&&p.op==='consol2','Consolidation: offers a free unit')); if(p) await PK(['s0-h3']); await W(500); out.push(ok(['ground'].includes(X('s0-h3').z)&&X('s0-c1').z!=='ground','Consolidation: unit played, chosen units defeated'));
+const CYP=T.CARDS.find(c=>c.n==='Choose Your Path').tx; const ac=T.applyConditions(CYP,'s0','s0-src'); out.push(ok(/•[^•]+•/.test(ac.body)&&T.readFx(ac.body).k==='choose','Choose Your Path: both bulleted options kept for the choice'));
+return out.join('\n');

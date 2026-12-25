@@ -1,0 +1,48 @@
+RES('s0',8); RES('s1',8); T.GAME.meta.seats.s1.bot=0; const ok=(c,m)=>c?'ok '+m:'FAIL '+m; const out=[]; const X=i=>T.inst(i); const P=()=>T.GAME.meta.cpick; const TR=k=>T.pendingTrigs().find(t=>t.fx&&t.fx.k===k);
+const clr=()=>T.mp({trig:null,cpick:null,cpq:[]});
+// unless: Syril Karn (discard or 2 damage)
+PUT('s1','s1-u1',F('Wampa'),'ground'); PUT('s1','s1-h1',F('Vanquish'),'hand');
+let e=T.readFx('Choose a unit. Deal 2 damage to that unit unless its controller discards a card from their hand.'); out.push(ok(e&&e.k==='unless'&&e.alt==='disc','syril parse'));
+T.applyFx2('s0',e,'s1-u1','Syril',null); await W(100); let tr=TR('ask2'); out.push(ok(tr&&tr.s==='s1','controller asked'));
+T.applyFx2('s1',tr.fx,'yes','Syril',null); T.mp({trig:{[tr.id]:null}}); await W(100); let pk=P(); out.push(ok(pk&&pk.kind==='discard'&&pk.s==='s1','discard picker for controller')); T.pickDone(pk,['s1-h1']); await W(100); out.push(ok(X('s1-h1').z==='discard'&&!(X('s1-u1').d),'discarded, no damage')); clr();
+T.applyFx2('s0',e,'s1-u1','Syril',null); await W(100); tr=TR('ask2'); T.applyFx2('s1',tr.fx,'no','Syril',null); T.mp({trig:{[tr.id]:null}}); await W(100); out.push(ok(X('s1-u1').d===2,'declined: 2 damage'));  clr();
+// I Am Your Father
+e=T.readFx('Deal 7 damage to an enemy unit unless its controller says "no." If they do, draw 3 cards.'); out.push(ok(e&&e.k==='unless'&&e.alt==='no'&&e.drw===3,'iayf parse'));
+DECK('s0',[F('Wampa'),F('Wampa'),F('Wampa'),F('Wampa')]); const h0=Object.values(T.GAME.seats.s0.cards).filter(x=>x.z==='hand').length;
+T.applyFx2('s0',e,'s1-u1','IAYF',null); await W(100); tr=TR('ask2'); T.applyFx2('s1',tr.fx,'yes','IAYF',null); T.mp({trig:{[tr.id]:null}}); await W(100); out.push(ok(Object.values(T.GAME.seats.s0.cards).filter(x=>x.z==='hand').length===h0+3&&X('s1-u1').z==='ground','said no: caster draws 3')); clr();
+// Look the Other Way
+e=T.readFx('Exhaust a unit unless its controller pays{cost_2}.'); out.push(ok(e&&e.k==='unless'&&e.alt==='pay'&&e.pay===2,'look other way parse'));
+T.applyFx2('s0',e,'s1-u1','LTOW',null); await W(100); tr=TR('ask2'); const r0=T.readyRes('s1').length; T.applyFx2('s1',tr.fx,'yes','LTOW',null); T.mp({trig:{[tr.id]:null}}); await W(100); out.push(ok(T.readyRes('s1').length===r0-2&&!X('s1-u1').ex,'paid 2, stays ready')); clr();
+// bot decision
+const bd=T.aiAsk2({type:'unless',u:'s1-u1',o:'s1',A:'s0',act:'dmg',n:9,alt:'disc'}); out.push('info bot discards vs lethal 9: '+bd);
+// Precarious
+e=T.readFx("Return an enemy non-leader unit to its owner's hand unless its controller says, “It could be worse.” If they do, you may play a card named It's Worse from your hand or resources for free."); out.push(ok(e&&e.k==='unless'&&e.alt==='worse','precarious parse'));
+// Cad Bane
+PUT('s1','s1-u2',V('Ground'),'ground'); e=T.readFx('You may choose an opponent. They choose a unit they control. Deal 2 damage to it.'); out.push(ok(e&&e.k==='oppch','cad parse'));
+T.applyFx2('s0',e,null,'Cad',null); await W(100); pk=P(); out.push(ok(pk&&pk.kind==='ochpick'&&pk.s==='s1','opponent picks own unit')); T.pickDone(pk,['s1-u2']); await W(100); out.push(ok((X('s1-u2').d||0)>=1||X('s1-u2').z==='discard','chosen unit damaged')); clr();
+// Ziton Moj
+PUT('s0','s0-z1',F('Wampa'),'ground'); e=T.readFx('For each player, deal 1 damage to a unit that player controls.'); out.push(ok(e&&e.k==='perpldmg','ziton parse'));
+T.applyFx2('s0',e,null,'Ziton',null); await W(100); pk=P(); const q=T.GAME.meta.cpq||[]; out.push(ok(pk&&pk.kind==='ppdmg'&&q.length===1,'one pick per player')); clr();
+// Inquisitor's TIE / Smoke and Cinders
+for(let i=0;i<4;i++) PUT('s1','s1-hh'+i,F('Wampa'),'hand');
+e=T.readFx('Each player with 4 or more cards in their hand discards a card from their hand.'); out.push(ok(e&&e.k==='eachdisc','inquisitor parse')); T.applyFx2('s0',e,null,'TIE',null); await W(100); pk=P(); out.push(ok(pk&&pk.s==='s1'&&pk.max===1,'only s1 discards')); clr();
+e=T.readFx('Each player discards all but 2 cards  from their hand.'); out.push(ok(e&&e.k==='eachdisc'&&e.keep===2,'smoke parse')); T.applyFx2('s0',e,null,'Smoke',null); await W(100); pk=P(); const nh=Object.values(T.GAME.seats.s1.cards).filter(x=>x.z==='hand').length; out.push(ok(pk&&pk.s==='s1'&&pk.max===nh-2||(pk&&pk.s==='s0'),'discard down to 2')); clr();
+// I Had No Choice
+e=T.readFx("Choose up to 2 non-leader units. An opponent chooses 1 of those units. Return that unit to its owner’s hand and put the other on the bottom of its owner’s deck."); out.push(ok(e&&e.k==='ihnc','ihnc parse'));
+T.applyFx2('s0',e,null,'IHNC',null); await W(100); pk=P(); T.pickDone(pk,['s1-u1','s1-u2']); await W(150); pk=P(); out.push(ok(pk&&pk.kind==='ihnc2'&&pk.s==='s1','opponent chooses')); T.pickDone(pk,['s1-u1']); await W(100); out.push(ok(X('s1-u1').z==='hand'&&X('s1-u2').z==='deck','one to hand, other to deck')); clr();
+// Rhydonium
+PUT('s1','s1-w1',V('Ground'),'ground'); PUT('s0','s0-w2',V('Ground'),'ground');
+e=T.readFx("Each player may return a non-leader unit to its owner's hand. Then, defeat all non-leader units."); out.push(ok(e&&e.k==='eachch'&&e.act==='bouncewipe','rhydonium parse')); T.applyFx2('s0',e,null,'Rhyd',null); await W(100); pk=P(); T.pickDone(pk,['s0-w2']); await W(200); pk=P(); if(pk) T.pickDone(pk,[]); await W(300); out.push(ok(X('s0-w2').z==='hand'&&X('s1-w1').z==='discard'&&X('s0-z1').z==='discard','returned one, wiped rest')); clr();
+// Impropriety
+PUT('s0','s0-i1',V('Ground'),'ground'); PUT('s1','s1-i2',V('Ground'),'ground');
+e=T.readFx('Choose a ready non-leader unit controlled by each player. If you do, each player takes control of the chosen unit controlled by the player to their right. At the start of the regroup phase, each player takes control of each unit they own that was chosen for this ability.'); out.push(ok(e&&e.k==='impro','impropriety parse'));
+T.applyFx2('s0',e,null,'Imp',null); await W(100); for(let k=0;k<3;k++){ pk=P(); if(!pk) break; T.pickDone(pk,[pk.elig.includes('s0-i1')?'s0-i1':pk.elig.includes('s1-i2')?'s1-i2':pk.elig[0]]); await W(150);} await W(200); out.push(ok(X('s0-i1').ctrl==='s1'&&X('s1-i2').ctrl==='s0','units swapped')); clr();
+// Let the Wookiee Win
+e=T.readFx("An opponent chooses one:\n• You ready up to 6 resources.\n• You ready a friendly unit. If it’s a Wookiee unit, attack with it. It gets +2/+0 for this attack."); out.push(ok(e&&e.k==='oppchoose','wookiee parse'));
+T.applyFx2('s0',e,null,'LTWW','s0-x'); await W(100); tr=TR('ask2'); out.push(ok(tr&&tr.s==='s1','opponent chooses the option')); if(tr){ T.applyFx2('s1',tr.fx,'yes','LTWW','s0-x'); T.mp({trig:{[tr.id]:null}}); await W(100);} const t2=T.pendingTrigs().find(t=>t.s==='s0'&&/^Ready up to 6/i.test(t.body||'')); out.push(ok(!!t2||T.readyRes('s0').length>=8,'option 1 goes to the caster')); clr();
+// Bo-Katan
+const b1=Object.keys(T.GAME.seats.s1.cards).find(i=>T.GAME.seats.s1.cards[i].z==='base'); T.setCard(b1,{d:16}); out.push(ok(T.countOf('player with 15 or more damage on their base','s0',null,null)===1,'bo-katan count'));
+// any player may use
+PUT('s1','s1-mg',F('Mercenary Gunship'),'space'); const acts=T.actionsOf('s1-mg'); out.push(ok(acts[0]&&acts[0].any,'gunship action usable by anyone'));
+T.useAction('s1-mg',0,'s0'); await W(200); out.push(ok(X('s1-mg').ctrl==='s0','s0 took control of the Gunship'));
+return out.join('\n');

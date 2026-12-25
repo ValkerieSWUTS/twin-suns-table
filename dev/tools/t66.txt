@@ -1,0 +1,55 @@
+const ok=(c,m)=>(c?'ok ':'FAIL ')+m; const out=[]; T.GAME.meta.seats.s1.bot=0; const X=i=>T.inst(i); const R=b=>T.readFx(b);
+const BM=F('Battlefield Marine'), WA=F('Wampa'); const clrT=()=>{ for (const t of T.pendingTrigs()) T.clearTrig(t.id); }; const clr=()=>T.mp({trig:null,cpick:null,cpq:[]});
+const AP=async(b,t=null,src='s0-src',s='s0',x={})=>{ const e=R(b); if(!e){ out.push('FAIL parse: '+b); return null; } T.applyFx2(s,{...e,srcCtl:s,...x},t,'Test',src); await W(300); return e; };
+const G=n=>C.find(c=>c.n===n && c.t!=='Leader'); const tx=n=>{ const c=G(n); const ab=T.abilitiesOf(c.tx); return ab.length?ab[0].body:c.tx; };
+PUT('s0','s0-src',BM,'ground');
+// 1 Broken Horn
+const BH=G('Broken Horn'); DECK('s0',[BM,BM,BM,BM,BM,BM]); RES('s1',6); RES('s0',2); DECK('s1',[BM,BM,BM]); T.draw('s1',3);
+PUT('s0','s0-bh',BH,'ground'); let r0=T.zoneList('s0','resource').length, h0=T.zoneList('s0','hand').length;
+T.fireFor('s0-bh','When Played','s0'); await W(400);
+out.push(ok(T.zoneList('s0','hand').length===h0+1,'Broken Horn: fewer cards in hand, draws 1'));
+out.push(ok(T.zoneList('s0','resource').length===r0+1,'Broken Horn: fewer resources, resources the top card'));
+out.push(ok(T.evalControl('s0','you control fewer resources than an opponent','s0-bh')===null && T.evalCond('s0','you control fewer resources than an opponent','s0-bh')===true,'fewer resources than an opponent reads true'));
+clrT(); clr();
+// 2 For a Cause I Believe In
+const HER=C.find(c=>c.t==='Unit'&&(c.as||[]).includes('Heroism')&&c.c<=3), VIL=C.find(c=>c.t==='Unit'&&(c.as||[]).includes('Villainy')&&c.c<=3);
+DECK('s0',[HER,HER,VIL,HER,BM,BM]); const top4=T.GAME.seats.s0.deck.slice(0,4); const nh=top4.filter(i=>(T.def(X(i)).as||[]).includes('Heroism')).length;
+const fe=R(tx('For a Cause I Believe In')); out.push(ok(fe&&fe.k==='cause','For a Cause parses as cause ('+(fe&&fe.k)+')'));
+await AP(tx('For a Cause I Believe In')); const dTr=T.pendingTrigs().filter(t=>/enemy base/.test(t.body||'')); out.push(ok(dTr.length===nh,'For a Cause: '+nh+' base damage prompts for '+nh+' Heroism cards (got '+dTr.length+')'));
+const pk=T.GAME.meta.cpick; out.push(ok(pk&&pk.kind==='scry'&&pk.ids.length===4,'For a Cause: discard picker over the 4 revealed cards'));
+if (pk){ T.pickDone(pk,[top4[2]]); await W(300); } out.push(ok(X(top4[2]).z==='discard' && T.GAME.seats.s0.deck.slice(0,3).every(i=>top4.includes(i)),'For a Cause: chosen card discarded, the rest back on top'));
+clrT(); clr();
+// 3 Hired Slicer
+const he=R(tx('Hired Slicer')); out.push(ok(he&&he.k==='slicer'&&he.rnd,'Hired Slicer parses as slicer with random bottom ('+(he&&he.k)+')'));
+const TRT=(T.def(X('s1-w')||{})||{}).tr; PUT('s1','s1-w2',WA,'ground'); DECK('s1',[WA,BM,BM,BM]); const st=T.GAME.seats.s1.deck.slice(0,2);
+await AP(tx('Hired Slicer'),null,'s0-src','s0',{seat:'s1'}); const tr3=T.pendingTrigs().find(t=>t.fx&&t.fx.k==='exhtr'); out.push(ok(tr3,'Hired Slicer: offers to exhaust a unit sharing a Trait'));
+const bot=T.GAME.seats.s1.deck.slice(-2); out.push(ok(st.every(i=>bot.includes(i)),'Hired Slicer: the 2 revealed cards go to the bottom'));
+if (tr3){ T.clearTrig(tr3.id); T.applyFx2('s0',tr3.fx,'s1-w2','Hired Slicer','s0-src'); await W(200); } out.push(ok(X('s1-w2').ex,'Hired Slicer: chosen Wampa exhausted'));
+clrT(); clr();
+// AI deck choice
+T.GAME.meta.seats.s0.bot=1; await AP(tx('Hired Slicer')); out.push(ok(!T.pendingTrigs().some(t=>t.fx&&t.fx.k==='pickseat'),'Hired Slicer: bot picks the deck itself')); T.GAME.meta.seats.s0.bot=0; clrT(); clr();
+// 4 King Grakchawwaa
+const WK=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Wookiee')&&!/Grakchawwaa/.test(c.n)); const GR=G('King Grakchawwaa');
+PUT('s0','s0-wk1',WK,'ground'); PUT('s0','s0-wk2',WK,'ground'); PUT('s0','s0-gr',GR,'ground'); DECK('s0',[BM,BM,BM,BM]); r0=T.zoneList('s0','resource').length; const rr0=T.readyRes('s0').length;
+const ge=R(tx('King Grakchawwaa')); out.push(ok(ge&&ge.k==='grak','King Grakchawwaa parses ('+(ge&&ge.k)+')'));
+await AP(tx('King Grakchawwaa'),null,'s0-gr'); out.push(ok(T.zoneList('s0','resource').length===r0+2,'Grakchawwaa: 2 other Wookiees, 2 cards resourced'));
+out.push(ok(T.readyRes('s0').length===rr0+2,'Grakchawwaa: those resources are ready'));
+clrT(); clr();
+// 5 Bo-Katan Fighting For Mandalore
+const BK=C.find(c=>c.n==='Bo-Katan Kryze'&&c.t==='Unit'&&/15 or more damage/.test(c.tx||'')); const bt=T.abilitiesOf(BK.tx).find(a=>/When Defeated/.test(a.lab||a.l||'')||/15 or more/.test(a.body)).body;
+const be=R(bt); out.push(ok(be&&be.k==='drawbd','Bo-Katan When Defeated parses ('+(be&&be.k)+')'));
+const B0=T.zoneList('s0','base')[0], B1=T.zoneList('s1','base')[0]; T.setCard(B1,{d:16}); T.setCard(B0,{d:3}); DECK('s0',[BM,BM,BM,BM]); h0=T.zoneList('s0','hand').length;
+await AP(bt); out.push(ok(T.zoneList('s0','hand').length===h0+1,'Bo-Katan: one base at 15+, draws 1'));
+T.setCard(B0,{d:15}); h0=T.zoneList('s0','hand').length; await AP(bt); out.push(ok(T.zoneList('s0','hand').length===h0+2,'Bo-Katan: two bases at 15+, draws 2'));
+T.setCard(B0,{d:0}); T.setCard(B1,{d:0}); clrT(); clr();
+// Bo-Katan leaders
+out.push(ok(T.evalCond('s0','you control a unit in each arena','s0-src')===false,'each arena false with only ground units'));
+PUT('s0','s0-sp',C.find(c=>c.t==='Unit'&&(c.ar||[]).includes('Space')&&c.c<=3),'space'); out.push(ok(T.evalCond('s0','you control a unit in each arena','s0-src')===true,'each arena true with a space unit'));
+// 6 In Debt to Crimson Dawn
+const ID=G('In Debt to Crimson Dawn'); PUT('s1','s1-w',WA,'ground'); PUT('s0','s0-id',ID,'up',{at:'s1-w'}); T.setCard('s1-w',{ex:true}); RES('s1',4);
+T.setCard('s1-w',{ex:false}); await W(300); let ct=T.pendingTrigs().filter(t=>t.fx&&t.fx.type==='unless'); out.push(ok(ct.length===1,'Crimson Dawn: one pay-or-exhaust prompt when the unit readies (got '+ct.length+')'));
+out.push(ok(ct[0]&&ct[0].s==='s1','Crimson Dawn: the unit controller decides'));
+const rd=T.readyRes('s1').length; if (ct[0]) { T.clearTrig(ct[0].id); T.resolveAsk2(ct[0].fx,true,'Crimson',ct[0].src); await W(300); } out.push(ok(!X('s1-w').ex && T.readyRes('s1').length===rd-2,'Crimson Dawn: paying 2 keeps it ready ('+rd+'->'+T.readyRes('s1').length+')'));
+T.setCard('s1-w',{ex:true}); T.setCard('s1-w',{ex:false}); await W(300); ct=T.pendingTrigs().filter(t=>t.fx&&t.fx.type==='unless'); if (ct[0]) { T.clearTrig(ct[0].id); T.resolveAsk2(ct[0].fx,false,'Crimson',ct[0].src); await W(300); } out.push(ok(X('s1-w').ex,'Crimson Dawn: declining exhausts it again'));
+const ce=R('Exhaust it unless its controller pays {cost_2}.'); out.push(ok(ce&&ce.k==='crimson','Crimson Dawn text reads as handled'));
+return out.join('\n');

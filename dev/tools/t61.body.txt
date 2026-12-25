@@ -1,0 +1,94 @@
+RES('s0',10); RES('s1',4); T.GAME.meta.seats.s1.bot=0; const ok=(c,m)=>c?'ok '+m:'FAIL '+m; const out=[]; const X=i=>T.inst(i);
+const TRK=k=>T.pendingTrigs().find(t=>t.fx&&t.fx.k===k); const TRB=re=>T.pendingTrigs().find(t=>re.test(t.body)); const clr=()=>T.mp({trig:null,cpick:null,cpq:[]}); const R=s=>T.readFx(s);
+const base0=T.zoneList('s0','base')[0], base1=T.zoneList('s1','base')[0]; const BM=F('Battlefield Marine'), WA=F('Wampa'); const D=i=>X(i)?.d||0;
+const RSV=async (tr,t,extra)=>{ T.applyFx2(tr.s,{...T.trigFx(tr),...(extra||{})},t??null,tr.n,tr.src); T.clearTrig?T.clearTrig(tr.id):clr(); await W(150); };
+// parse all
+let np=0; for (const b of BODIES) { const e=R(b.body); if(!e||(e.pre&&/\S/.test(e.pre.replace(/^\s*you may\s*/i,'')))) { np++; out.push('info no parse '+b.n); } } out.push(ok(np===0,'all '+BODIES.length+' group abilities parse'));
+// Palpatine human picker
+PUT('s1','s1-a',WA,'ground'); PUT('s1','s1-b',BM,'ground'); PUT('s0','s0-a',BM,'ground'); const PAL=PUT('s0','s0-pal',F('Emperor Palpatine','Master of the Dark Side'),'ground');
+T.applyFx2('s0',R('Deal 6 damage divided as you choose among enemy units.'),null,'Palpatine',PAL); await W(80);
+let tr=TRK('divasg'); out.push(ok(tr&&tr.fx.n===6&&tr.fx.ts.length===2&&!tr.fx.ts.includes('s0-a'),'Palpatine: divide picker for 6 among enemy units only'));
+T.render(); await W(80); out.push(ok(document.querySelectorAll('[data-act=trig-div]').length===2,'picker shows a +1 button for each enemy unit'));
+const clickU=async (u,k)=>{for(let i=0;i<k;i++){const b=document.querySelector(`[data-act=trig-div][data-u="${u}"]`); if(b&&!b.disabled) b.click(); await W(40);} };
+await clickU('s1-a',4); let okb=document.querySelector('[data-act=trig-divok]'); out.push(ok(okb&&okb.disabled,'Confirm stays off at 4 of 6')); await clickU('s1-b',2); okb=document.querySelector('[data-act=trig-divok]'); out.push(ok(okb&&!okb.disabled,'Confirm on at 6 of 6')); okb.click(); await W(250);
+out.push(ok(D('s1-a')===4&&D('s1-b')===2,'damage dealt as assigned (4 and 2)')); clr();
+// AI divide
+PUT('s1','s1-c',BM,'ground'); PUT('s1','s1-d',WA,'ground'); PUT('s1','s1-e',BM,'ground',{sh:1});
+let al=T.aiDivide({n:6,ts:['s1-c','s1-d','s0-a'],by:'s0'},'s0'); out.push(ok(al['s1-c']===3&&al['s1-d']===3&&!al['s0-a'],'AI: kills the Marine, rest on the Wampa, none on its own unit '+JSON.stringify(al)));
+al=T.aiDivide({n:4,ts:['s1-c','s1-e'],by:'s0'},'s0'); out.push(ok(al['s1-c']===3&&al['s1-e']===1,'AI: 1 point pops a Shield '+JSON.stringify(al)));
+al=T.aiDivide({n:4,ts:['s0-a'],by:'s0',upTo:true},'s0'); out.push(ok(!Object.keys(al).length,'AI: "up to" with only own units deals nothing'));
+// Unlimited Power slots
+al=T.aiDivide({slots:[4,3,2,1],n:10,ts:['s1-c','s1-d','s0-a','s0-pal'],by:'s0'},'s0'); out.push(ok(al['s1-d']+al['s1-c']===7&&al['s0-a']&&al['s0-pal']&&al['s0-a']+al['s0-pal']===3,'Unlimited Power AI: 4 and 3 on enemies, 2 and 1 forced on own '+JSON.stringify(al)));
+T.applyFx2('s0',R(BODIES.find(b=>b.n==='Unlimited Power').body),null,'Unlimited Power','s0-x'); await W(80); tr=TRK('divasg'); out.push(ok(tr&&tr.fx.slots.join()==='4,3,2,1','Unlimited Power: slot picker'));
+T.render(); await W(60); await clickU('s1-d',1); await clickU('s1-c',1); await clickU('s0-a',1); await clickU('s0-pal',1); okb=document.querySelector('[data-act=trig-divok]'); out.push(ok(okb&&!okb.disabled,'slots: Confirm on after four units')); const d0=[D('s1-d'),D('s1-c'),D('s0-a'),D('s0-pal')]; okb.click(); await W(250);
+out.push(ok(D('s1-d')-d0[0]===4&&D('s0-pal')-d0[3]===1,'slots: 4 to the first unit clicked, 1 to the fourth')); clr();
+// Redemption
+const RED=PUT('s0','s0-red',F('Redemption','Medical Frigate'),'space'); PUT('s0','s0-h',WA,'ground',{d:2}); T.setCard(base0,{d:5});
+T.applyFx2('s0',R(BODIES.find(b=>b.n==='Redemption').body),null,'Redemption',RED); await W(80); tr=TRK('divasg'); out.push(ok(tr&&tr.fx.heal&&tr.fx.ts.includes(base0)&&tr.fx.ts.includes('s0-h'),'Redemption: heal picker lists damaged units and bases'));
+al=T.aiDivide(tr.fx,'s0',RED); out.push(ok(al['s0-h']===2&&(al[base0]||0)>=1&&!Object.keys(al).some(i=>i.startsWith('s1')),'Redemption AI heals only its own side '+JSON.stringify(al)));
+await RSV(tr,null,{al:{'s0-h':2,[base0]:3}}); out.push(ok(D('s0-h')===0&&D(base0)===2&&D('s0-red')===5,'Redemption heals 5, then takes 5'));
+// Satine
+PUT('s1','s1-s',BM,'ground',{d:1}); const b0=D(base0); T.applyFx2('s0',R(BODIES.find(b=>b.n==='Satine Kryze').body),'s1-s','Satine','s0-x'); await W(200); out.push(ok(D('s1-s')===0&&D(base0)-b0===1,'Satine: heals 1, so 1 damage to own base'));
+T.applyFx2('s0',R(BODIES.find(b=>b.n==='Satine Kryze').body),'s1-s','Satine','s0-x'); await W(200); out.push(ok(D(base0)-b0===1,'Satine: nothing healed, so no damage'));
+// Kashyyyk Defender
+const KD=PUT('s0','s0-kd',F('Kashyyyk Defender'),'ground'); T.setCard('s0-h',{d:3}); T.applyFx2('s0',R(BODIES.find(b=>b.n==='Kashyyyk Defender').body),'s0-h','Kashyyyk Defender',KD); await W(250); out.push(ok(D('s0-h')===1&&D(KD)===2,'Kashyyyk Defender: heals 2, takes 2'));
+// Grogu
+T.setCard('s0-h',{d:2}); T.applyFx2('s0',R(BODIES.find(b=>b.n==='Grogu').body),'s0-h','Grogu','s0-x'); await W(250); tr=TRB(/Deal 2 damage to a unit/i); out.push(ok(tr,'Grogu: then "deal 2 damage to a unit" target'));
+clr();
+// Darth Sidious
+const SID=PUT('s0','s0-sid',F('Darth Sidious','Move Against the Jedi'),'ground'); T.setCard(base0,{d:6}); await W(50); T.setCard(base0,{d:3}); await W(300); tr=TRB(/Deal 3 damage to an enemy unit/i); out.push(ok(tr&&tr.src===SID,'Darth Sidious: healing 3 from base gives 3 damage to an enemy unit'));
+clr(); T.moveTo(SID,'discard');
+// Baze
+const BZ=PUT('s0','s0-bz',F('Baze Malbus','Good Luck'),'ground',{d:3}); await W(50); T.setCard(BZ,{d:1}); await W(300); tr=TRB(/deal 2 damage to a unit/i); out.push(ok(tr&&tr.src===BZ,'Baze Malbus: 2 healed, may deal 2 damage to a unit')); clr();
+// Jabba leader unit side
+const JB=PUT('s0','s0-jb',F('Jabba the Hutt','Wonderful Human Being'),'ground',{side:'U'}); PUT('s0','s0-v',WA,'ground'); T.setCard('s0-v',{d:2}); T.dmgWatch('s0-v',2,{}); await W(300); tr=T.pendingTrigs().find(t=>t.src===JB);
+out.push(ok(tr&&/deal 2 damage to an enemy unit/i.test(tr.body)&&tr.cref==='s0-v','Jabba: damaged friendly unit survives, may deal 2 to an enemy unit'));
+clr(); T.dmgWatch('s0-v',1,{}); await W(300); out.push(ok(!T.pendingTrigs().find(t=>t.src===JB),'Jabba: only once each round')); T.moveTo(JB,'discard');
+// Tarfful
+const TF=PUT('s0','s0-tf',F('Tarfful','Kashyyyk Chieftain'),'ground',{d:2}); T.dmgWatch(TF,2,{}); await W(300); out.push(ok(!T.pendingTrigs().find(t=>t.src===TF),'Tarfful: ability damage does not trigger')); T.dmgWatch(TF,2,{combat:1}); await W(300); tr=T.pendingTrigs().find(t=>t.src===TF); out.push(ok(tr&&/2 damage to an enemy ground unit/i.test(tr.body),'Tarfful: Wookiee combat damage → 2 to an enemy ground unit')); clr();
+// Kelnacca
+const KL=PUT('s0','s0-kl',F('Kelnacca','Solitary Master'),'ground'); for(let i=0;i<10;i++) T.setCard('s0-r'+i,{ex:false}); T.applyFx2('s0',R(BODIES.find(b=>b.n==='Kelnacca').body),null,'Kelnacca',KL); await W(80); tr=TRK('asknum'); out.push(ok(tr&&tr.fx.opts.length===11,'Kelnacca: choose 0 to 10 resources'));
+await RSV(tr,'6'); const ex=Object.values(T.GAME.seats.s0.cards).filter(x=>x.z==='resource'&&x.ex).length; const kt=T.pendingTrigs().filter(t=>t.src===KL&&/power to an enemy unit/i.test(t.body)); out.push(ok(ex===6&&kt.length===2,'Kelnacca: pays 6, two power-damage triggers')); clr();
+// Latts
+const LR=PUT('s0','s0-lr',F('Latts Razzi','Deadly Whipmaster'),'ground'); T.applyFx2('s0',R(BODIES.find(b=>b.n==='Latts Razzi').body),null,'Latts Razzi',LR); await W(80); tr=TRK('ask2'); out.push(ok(tr&&tr.fx.type==='latts','Latts: Shield or Experience choice'));
+await RSV(tr,'no'); await W(150); out.push(ok((X(LR).xp||0)===1&&T.pendingTrigs().some(t=>t.src===LR&&/her power/i.test(t.body)),'Latts: Experience given, then the power-damage step')); clr();
+// Ravager
+const RV=PUT('s0','s0-rv',F('Ravager','Final Imperial Command'),'space'); PUT('s0','s0-nw',WA,'ground'); T.playWatch('s0','unit','s0-nw'); await W(250); tr=T.pendingTrigs().find(t=>t.src===RV); let fx=tr&&T.trigFx(tr); out.push(ok(tr&&tr.cref==='s0-nw'&&fx&&fx.n===T.stats('s0-nw').p&&fx.arena==='ground','Ravager: played unit deals its power to a unit in its arena'));
+out.push(ok(fx&&T.fxTargets(fx,'s0',RV).every(i=>X(i).z==='ground'),'Ravager: only same-arena targets')); clr();
+// Krayt
+const KR=PUT('s0','s0-kr',F('Krayt Dragon'),'ground'); PUT('s1','s1-pl',WA,'ground'); T.playWatch('s1','unit','s1-pl'); await W(250); tr=T.pendingTrigs().find(t=>t.src===KR); fx=tr&&T.trigFx(tr); const kts=fx?T.fxTargets(fx,'s0',KR):[];
+out.push(ok(fx&&fx.n===WA.c&&kts.includes(base1)&&!kts.includes(base0)&&kts.every(i=>i===base1||(X(i).z==='ground'&&i.startsWith('s1'))),'Krayt: damage = cost to their base or their ground unit')); clr();
+// Ninth Sister
+PUT('s1','s1-dc',WA,'discard'); T.mp({tw:{n:1,ids:['s1-dc']}}); T.applyFx2('s0',R('Deal damage equal to its cost divided as you choose among any number of units.'),null,'Ninth Sister','s0-x'); await W(80); tr=TRK('divasg'); out.push(ok(tr&&tr.fx.n===WA.c,'Ninth Sister: divides the discarded card cost')); clr();
+// Overwhelming Barrage
+const pw=T.stats('s0-a').p; T.applyFx2('s0',R(BODIES.find(b=>b.n==='Overwhelming Barrage').body),'s0-a','Overwhelming Barrage','s0-x'); await W(300); tr=TRK('divasg'); out.push(ok(tr&&tr.fx.n===pw+2&&!tr.fx.ts.includes('s0-a'),'Overwhelming Barrage: +2 power divided among other units')); clr();
+// Hold Them Off
+PUT('s0','s0-sp',V('Space'),'space'); const e1=R(BODIES.find(b=>b.n==='Hold Them Off').body); T.applyFx2('s0',e1,'s0-h','Hold Them Off','s0-x'); await W(80); tr=TRK('divasg'); out.push(ok(tr&&tr.fx.n===T.stats('s0-h').p&&tr.fx.ts.every(i=>X(i).z==='ground'),'Hold Them Off: its power among units in its arena')); clr();
+// Sarlacc
+PUT('s0','s0-dw',WA,'discard'); T.mp({tw:{n:1,ids:['s0-dw']}}); fx=R("Deal damage equal to that unit's power to an enemy ground unit."); out.push(ok(fx&&fx.k==='dmg'&&fx.n===WA.p,"Sarlacc: that unit's power"));
+// Haymaker
+const hp0=T.stats('s0-v').p; T.applyFx2('s0',R(BODIES.find(b=>b.n==='Haymaker').body),'s0-v','Haymaker','s0-x'); await W(300); tr=T.pendingTrigs().find(t=>t.fx&&t.fx.k==='dmg'); out.push(ok(tr&&tr.fx.n===hp0+1&&tr.fx.arena==='ground','Haymaker: power after the Experience, same arena')); clr();
+// Volley Fire
+const RU=C.find(c=>c.t==='Unit'&&/^Raid \d/.test(c.tx||'')&&(c.ar||[]).includes('Ground')); PUT('s0','s0-ru',RU,'ground'); fx=R(BODIES.find(b=>b.n==='Volley Fire').body); out.push(ok(fx.k==='pick2'&&fx.stat==='raid'&&T.udmgN('s0-ru','raid')>0,'Volley Fire: damage equal to Raid ('+T.udmgN('s0-ru','raid')+')'));
+// Lightspeed Assault
+PUT('s1','s1-sp',V('Space'),'space'); const sp1=T.stats('s1-sp').p, spp=T.stats('s0-sp').p; T.applyFx2('s0',R(BODIES.find(b=>b.n==='Lightspeed Assault').body),'s0-sp','Lightspeed Assault','s0-x'); await W(250); tr=TRK('lsa2'); out.push(ok(X('s0-sp').z==='discard'&&tr&&tr.fx.n===spp,'Lightspeed Assault: friendly space unit defeated, damage = its power'));
+const b1=D(base1); await RSV(tr,'s1-sp'); await W(200); const ind=TRK('indasg'); out.push(ok((ind&&ind.fx.n===sp1)||D(base1)-b1===sp1,'Lightspeed Assault: then indirect damage equal to the enemy power ('+sp1+')')); clr();
+// SIC
+PUT('s1','s1-ic',WA,'ground'); T.applyFx2('s0',{...R(BODIES.find(b=>b.n==='Superheavy Ion Cannon').body),ctlSeat:'s1'},'s1-ic','SIC','s0-x'); await W(250); out.push(ok(X('s1-ic').ex===true&&(TRK('indasg')?.fx.n===WA.p),'Superheavy Ion Cannon: exhaust, indirect equal to its power')); clr();
+// Maximum Firepower
+const IMP=C.filter(c=>c.t==='Unit'&&(c.tr||[]).includes('Imperial')&&(c.ar||[]).includes('Ground')&&!c.tx); PUT('s0','s0-i1',IMP[0],'ground'); PUT('s0','s0-i2',IMP[1]||IMP[0],'ground'); PUT('s1','s1-big',F('Wampa'),'ground');
+fx=R(BODIES.find(b=>b.n==='Maximum Firepower').body); out.push(ok(fx.k==='maxfp'&&T.fxTargets(fx,'s0','s0-x').includes('s0-i1')&&!T.fxTargets(fx,'s0','s0-x').includes('s0-a'),'Maximum Firepower: first a friendly Imperial unit'));
+T.applyFx2('s0',fx,'s0-i1','MF','s0-x'); await W(100); tr=TRK('maxfp2'); await RSV(tr,'s1-big'); const dA=D('s1-big'); tr=TRK('maxfp3'); out.push(ok(dA===T.stats('s0-i1').p&&tr&&!T.fxTargets(tr.fx,'s0','s0-x').includes('s0-i1'),'Maximum Firepower: first hit, then another Imperial unit'));
+if (tr) { await RSV(tr,'s0-i2'); } out.push(ok(D('s1-big')===dA+T.stats('s0-i2').p||X('s1-big').z!=='ground','Maximum Firepower: second hit on the same unit')); clr();
+
+// opponent-play watchers
+T.mp({plays:null}); const LUX=PUT('s0','s0-lux',F('Lux Bonteri'),'ground'); const ADI=PUT('s0','s0-adi',F('Adi Gallia'),'ground'); for(let i=0;i<4;i++) T.setCard('s1-r'+i,{ex:false});
+PUT('s1','s1-h1',BM,'hand'); T.mp({active:'s1'}); T.playCard('s1-h1',BM.c); await W(350); out.push(ok(!T.pendingTrigs().find(t=>t.src===LUX),'Lux Bonteri: full cost paid, no trigger'));
+const EV=C.find(c=>c.t==='Event'&&c.c===2&&/^Draw a card\.?$/i.test(c.tx||''))||C.find(c=>c.t==='Event'&&c.c>=1&&/^Draw /i.test(c.tx||'')); PUT('s1','s1-h2',EV,'hand'); clr(); const bA=D(base1); T.playCard('s1-h2',0); await W(400);
+tr=T.pendingTrigs().find(t=>t.src===LUX); out.push(ok(tr&&/^Ready or exhaust a unit/i.test(tr.body),'Lux Bonteri: paid less, ready or exhaust a unit'));
+out.push(ok(D(base1)-bA===1,'Adi Gallia: 1 damage to that player\'s base'));
+if (tr) { const pk=T.trigFx(tr); out.push(ok(pk.k==='rdyex','Lux: ready/exhaust target step')); }
+T.mp({active:'s0'}); clr();
+// Boba / Vambrace
+fx=R(BODIES.find(b=>b.n==='Boba Fett').body); out.push(ok(fx.k==='divdmg'&&fx.upTo&&fx.n===4,'Boba Fett: up to 4 among any units')); fx=R(BODIES.find(b=>b.n==='Vambrace Flamethrower').body); out.push(ok(fx.k==='divdmg'&&fx.may&&fx.w==='enemy ground','Vambrace: may, 3 among enemy ground units'));
+return out.join('\n');

@@ -1,0 +1,11 @@
+const ok=(c,m)=>(c?'ok ':'FAIL ')+m; const out=[]; T.GAME.meta.seats.s1.bot=0;
+const BZ=F('Bamboozle'); const cun=C.find(c=>c.t==='Unit'&&(c.as||[]).includes('Cunning')&&c.c<=3); const vig=C.find(c=>c.t==='Unit'&&(c.as||[]).includes('Vigilance')&&!(c.as||[]).includes('Cunning')&&c.c<=3); const up=C.find(c=>c.t==='Upgrade'&&/gets \+2\/\+2/.test(c.tx||''));
+PUT('s0','s0-bz',BZ,'hand'); PUT('s0','s0-cu',cun,'hand'); PUT('s0','s0-vi',vig,'hand'); PUT('s1','s1-t',F('Wampa'),'ground'); PUT('s1','s1-u',up,'up',{at:'s1-t'});
+const ids=T.altDiscIds('s0','s0-bz'); out.push(ok(ids.length===1&&ids[0]==='s0-cu','Bamboozle: only Cunning cards can be discarded instead'));
+const r0=T.readyRes('s0').length; T.altDiscPlay('s0-bz','s0-cu'); await W(300);
+out.push(ok(T.inst('s0-cu').z==='discard'&&T.inst('s0-bz').z==='discard'&&T.readyRes('s0').length===r0,'Bamboozle: discard paid, no resources spent'));
+const tr=T.pendingTrigs().find(t=>/Exhaust a unit/.test(t.body)); if(tr){T.applyFx2(tr.s,T.trigFx(tr),'s1-t',tr.n,tr.src); T.clearTrig(tr.id);} await W(300);
+out.push(ok(T.inst('s1-t').ex&&T.inst('s1-u').z==='hand','Bamboozle: exhausts and returns upgrades'));
+RES('s1',0); PUT('s1','s1-bz',BZ,'hand'); PUT('s1','s1-cu',cun,'hand'); PUT('s0','s0-w',F('Wampa'),'ground'); const mv=[]; T.playMoves(mv,'s1','s1-bz',T.costOf('s1',BZ,'s1-bz'),0,'hard');
+out.push(ok(mv.some(m=>m.kind==='event'&&m.cost===0&&m.altd==='s1-cu'),'Bamboozle: bot with no resources plans the discard'));
+return out.join('\n');

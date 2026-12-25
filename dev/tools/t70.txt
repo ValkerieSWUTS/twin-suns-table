@@ -1,0 +1,64 @@
+const ok=(c,m)=>(c?'ok ':'FAIL ')+m; const out=[]; T.GAME.meta.seats.s1.bot=0; const X=i=>T.inst(i); const R=b=>T.readFx(b);
+const BM=F('Battlefield Marine'), WA=F('Wampa'); const clr=()=>{ for (const t of T.pendingTrigs()) T.clearTrig(t.id); T.mp({cpick:null,cpq:[]}); };
+const k0=()=>Object.keys(T.GAME.log?.e||{}).length; const LG=k=>Object.values(T.GAME.log?.e||{}).sort((a,b)=>a[0]-b[0]).slice(k).map(x=>x[2]).join(' | ');
+const AP=async(b,t=null,src='s0-src',s='s0')=>{ const e=R(b); if(!e){ out.push('FAIL parse: '+b.slice(0,60)); return null; } T.applyFx2(s,{...e,srcCtl:s},t,'Test',src); await W(400); return e; };
+const PK=async(sel)=>{ const pk=T.GAME.meta.cpick; if(!pk) return null; T.pickDone(pk, typeof sel==='function'?sel(pk):sel); await W(450); return pk; };
+PUT('s0','s0-src',BM,'ground',{d:2}); PUT('s0','s0-w',WA,'ground'); PUT('s1','s1-a',BM,'ground'); PUT('s1','s1-b',WA,'ground'); RES('s0',8); RES('s1',4);
+const B0=T.zoneList('s0','base')[0], B1=T.zoneList('s1','base')[0];
+// 1 trailing multipliers
+let k=k0(); await AP("Give a unit +1/+0 for this phase for each damage on it.",'s0-src'); out.push(ok(/gets \+2\/\+0/.test(LG(k)),'Power from Pain: +1/+0 per damage on the chosen unit'));
+k=k0(); await AP("Give an Experience token to that unit for each different aspect among units you control.",'s0-w'); out.push(ok(/Wampa gets \d+ Experience/.test(LG(k)) && !/gets 1 Experience/.test(LG(k)),'Leia: one Experience per different aspect'));
+T.setCard('s0-w',{xp:0}); k=k0(); await AP("Give this unit an Experience token for each ground unit you control.",null,'s0-w'); out.push(ok(X('s0-w').xp===2,'PreMor: one Experience per friendly ground unit')); T.setCard('s0-w',{xp:0});
+T.setCard('s0-src',{wk:2}); const tk0=T.ctlUnits?0:0; k=k0(); await AP("create a Beast token for each Weakness token on this unit.",null); out.push(ok(/creates 2 Beast/.test(LG(k)),'Great Progenitor: a Beast per Weakness token')); T.setCard('s0-src',{wk:0});
+for (const i of T.zoneList('s0','ground').filter(i=>X(i).tok)) T.sp('s0',{cards:{[i]:{...X(i),z:'gone'}}});
+k=k0(); await AP("Give a friendly unit +1/+0 for this phase for each other friendly unit with less power than it.",'s0-src'); out.push(ok(/Marine gets \+1\/\+0/.test(LG(k)),'Student Guides the Master: counts weaker friendly units'));
+T.mp({ldx:{iid:'s0-q',ex:false,xp:3}}); PUT('s0','s0-q',BM,'discard'); T.setCard('s0-w',{xp:0}); await AP("You may give an Experience token to it for each Experience token that was on this unit.",'s0-w','s0-q'); out.push(ok(X('s0-w').xp===3,"Qi'ra: tokens that were on her when defeated")); T.setCard('s0-w',{xp:0});
+let e=R("Play a unit from your hand. It costs{cost_1}less for each{heroism}aspect icon among friendly units."); out.push(ok(e&&e.k==='discwin'&&/heroism/.test(e.mult||''),'Restore Freedom: discount counts Heroism icons'));
+// 2 Poe Dameron
+for (const i of T.zoneList('s0','hand')) T.sp('s0',{cards:{[i]:{...X(i),z:'discard'}}}); PUT('s0','s0-h1',BM,'hand'); PUT('s0','s0-h2',WA,'hand'); PUT('s0','s0-h3',BM,'hand');
+const PO=C.find(c=>c.n==='Poe Dameron'&&/choose a different option/.test(c.tx||'')); const pb=T.abilitiesOf(PO.tx).find(a=>/On Attack/.test(a.labs.join())).body;
+PUT('s0','s0-poe',PO,'ground'); await AP(pb,null,'s0-poe'); await PK(['s0-h1','s0-h2']); await W(300); let ts=T.pendingTrigs(); const tc=ts.find(t=>t.fx&&t.fx.k==='choose'); out.push(ok(tc&&tc.fx.n===2&&tc.fx.opts.length===3,'Poe: 2 discarded → choose 2 different options of 3')); clr();
+// 3 Hotshot Maneuver
+const HS=C.find(c=>c.n==='Hotshot Maneuver'); e=R(HS.tx); out.push(ok(e&&e.k==='hotshot','Hotshot Maneuver: reads the whole card'));
+const OA=C.find(c=>c.t==='Unit'&&(c.ar||[]).includes('Ground')&&T.abilitiesOf(c.tx||'').filter(a=>a.labs.includes('On Attack')).length===1); PUT('s0','s0-oa',OA,'ground'); const hp0=X('s1-b').d||0;
+T.applyFx2('s0',{...e,srcCtl:'s0'},null,'Hotshot Maneuver','s0-src'); await W(350); await PK(['s0-oa']); ts=T.pendingTrigs(); const td=ts.find(t=>t.fx&&t.fx.k==='dmg'); out.push(ok(!!td&&td.fx.left===1,'Hotshot: one damage step for one “On Attack” ability'));
+if(td){ T.clearTrig(td.id); T.applyFx2('s0',{...td.fx},'s1-b',td.n,td.src); } await W(500); ts=T.pendingTrigs(); out.push(ok((X('s1-b').d||0)===hp0+2 && ts.some(t=>t.fx&&t.fx.k==='attackwith'),'Hotshot: 2 damage, then the chosen unit attacks')); clr(); T.setCard('s1-b',{d:0});
+// 4 Never Tell Me the Odds
+const OD=C.find(c=>c.t==='Unit'&&(c.c||0)%2===1); DECK('s1',[OD,WA,OD]); DECK('s0',[WA,OD,BM]); const odd=[OD,WA,OD,WA,OD,BM].filter(c=>(c.c||0)%2===1).length; k=k0(); await AP(C.find(c=>c.n==='Never Tell Me the Odds').tx); await W(400); ts=T.pendingTrigs();
+out.push(ok(odd? ts.some(t=>new RegExp('Deal '+odd+' damage').test(t.body)) : /0 odd-cost/.test(LG(k)),'Never Tell Me the Odds: damage equals odd-cost cards discarded ('+odd+')')); clr();
+// 5 Choke on Aspirations
+T.setCard(B0,{d:6}); T.setCard('s0-w',{d:0}); await AP(C.find(c=>c.n==='Choke on Aspirations').tx); pk=T.GAME.meta.cpick; out.push(ok(pk&&!(pk.elig||pk.ids).some(i=>i.startsWith('s1-')),'Choke: only friendly non-Vehicle units')); await PK(['s0-w']); ts=T.pendingTrigs(); const tn=ts.find(t=>t.fx&&t.fx.k==='asknum'); out.push(ok(!!tn&&tn.fx.opts.length===6,'Choke: you choose 0 to 5 damage'));
+if(tn){ T.clearTrig(tn.id); T.applyFx2('s0',tn.fx,'4',tn.n,tn.src); } await W(500); out.push(ok((X('s0-w').d||0)===4 && (X(B0).d||0)===2,'Choke: 4 damage, it survives, heal 4 from your base')); clr(); T.setCard('s0-w',{d:0}); T.setCard(B0,{d:0});
+// 6 Count Dooku
+PUT('s0','s0-dk',BM,'ground'); T.mp({lastExpl:{card:'s0-dk',pows:[3,2]}}); await AP("For each unit you exploited while playing this card, you may deal damage to an enemy unit equal to the power of the exploited unit.",null,'s0-dk'); ts=T.pendingTrigs(); out.push(ok(ts.length===2&&/deal 3 damage/.test(ts[0].body)&&/deal 2 damage/.test(ts[1].body),'Count Dooku: one damage prompt per exploited unit, by its power')); clr();
+// 7 Annihilator
+PUT('s1','s1-an',WA,'ground'); PUT('s1','s1-wh',WA,'hand'); DECK('s1',[WA,BM,WA]); const nWA=()=>[...T.zoneList('s1','hand'),...T.GAME.seats.s1.deck].filter(i=>T.def(X(i)).n==='Wampa').length;
+T.defeat('s1-an'); await W(200); T.setCREF('s1-an'); e=R("search its controller's deck and hand for each card with that unit's name and discard them. (They shuffle their deck.)"); T.setCREF(null); out.push(ok(e&&e.k==='annih','Annihilator: reads the search'));
+T.applyFx2('s0',{...e,srcCtl:'s0'},null,'Annihilator','s0-src'); await W(300); out.push(ok(nWA()===0,'Annihilator: every Wampa in their hand and deck is discarded'));
+// 8 Elzar Mann follow-up
+const EV=C.find(c=>c.t==='Event'); DECK('s1',[BM,EV,WA,BM]); const h1=T.zoneList('s1','hand').length; await AP("an opponent searches 4 cards from the top of their deck for an event, reveals it, and draws it."); pk=T.GAME.meta.cpick; out.push(ok(pk&&pk.s==='s1','Elzar Mann: the opponent picks the event')); await PK(p=>[(p.elig||p.ids)[0]]); out.push(ok(T.zoneList('s1','hand').length===h1+1,'Elzar Mann: they draw it'));
+e=R(C.find(c=>c.n==='Elzar Mann'&&/Distribute up to 5/.test(c.tx||'')).tx.match(/Distribute[^\n]+/)[0]); out.push(ok(e&&e.k==='elzar','Elzar Mann: reads distribute then search'));
+// 9 The Eye of Aldhani
+T.mp({eyed:[]}); await AP(C.find(c=>c.n==='The Eye of Aldhani').tx); out.push(ok((T.GAME.meta.eyed||[]).length===1,'Eye of Aldhani: waits for the next action phase')); T.runEyeAld((T.GAME.meta.round||0)+1); await W(300); ts=T.pendingTrigs(); const en=[...T.zoneList('s1','ground'),...T.zoneList('s1','space')].length; out.push(ok(ts.filter(t=>t.fx&&t.fx.type==='unless').length===en&&ts.every(t=>t.s==='s1'),'Eye of Aldhani: each enemy unit\'s controller pays 1 or exhausts it')); clr();
+// 10 Secret Battle of Pretend count
+T.setCREF('s0-w'); out.push(ok(T.countOf('different aspect it has','s0',null,'s0-w')===new Set(WA.as).size,'Secret Battle of Pretend: counts the aspects of the exhausted unit')); T.setCREF(null);
+// 11 K-2SO, Single Reactor Ignition, Execute Order 66, Kimogila
+clr(); k=k0(); T.fire([{src:'s0-src',n:'K-2SO',lab:'When Defeated',body:"For each opponent, choose one: either deal 3 damage to that player's base, or that player discards a card from their hand."}],'s0'); await W(400); ts=T.pendingTrigs(); const tk=ts.find(t=>t.fx&&t.fx.type==='k2so'); out.push(ok(!!tk&&tk.s==='s0','K-2SO: you choose for each opponent'));
+const bd1=X(B1).d||0; if(tk){ T.clearTrig(tk.id); T.resolveAsk2(tk.fx,true,tk.n,tk.src); } await W(300); out.push(ok((X(B1).d||0)===bd1+3,'K-2SO: 3 damage to that player\'s base')); clr();
+PUT('s0','s0-x',BM,'ground'); PUT('s1','s1-x',BM,'ground'); PUT('s1','s1-y',WA,'ground'); const bd2=X(B1).d||0, b0=X(B0).d||0; const sri=C.find(c=>c.n==='Single Reactor Ignition'); e=R(sri.tx); T.applyFx2('s0',{...e,srcCtl:'s0'},null,'Single Reactor Ignition','s0-src'); await W(900);
+const en1=4; out.push(ok((X(B1).d||0)-bd2>=2 && (X(B0).d||0)===b0,'Single Reactor Ignition: 1 damage to each enemy unit\'s controller\'s base, none to yours ('+((X(B1).d||0)-bd2)+')')); clr();
+const JD=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Jedi')&&c.h<=6&&(c.ar||[]).includes('Ground')&&!/When Defeated/.test(c.tx||'')); PUT('s1','s1-jd',JD,'ground'); PUT('s0','s0-bm',BM,'ground'); const tok1=T.zoneList('s1','ground').length; e=R(C.find(c=>c.n==='Execute Order 66').tx); T.applyFx2('s0',{...e,srcCtl:'s0'},null,'Execute Order 66','s0-src'); await W(900);
+ts=T.pendingTrigs(); for(const t of ts){ T.clearTrig(t.id); const fe=T.trigFx(t); if(fe) T.applyFx2(t.s,{...fe,srcCtl:t.s},null,t.n,t.src); } await W(500); out.push(ok(T.zoneList('s1','ground').filter(i=>X(i).tok).length===1 && !T.zoneList('s0','ground').some(i=>X(i).tok),'Execute Order 66: the Jedi\'s controller gets the Clone Trooper')); clr();
+PUT('s1','s1-k1',BM,'ground'); e=R("Deal 3 indirect damage to a player. Exhaust each unit damaged this way."); out.push(ok(e&&e.k==='indirect','Kimogila: reads indirect damage'));
+T.resolveIndirect({k:'indasg',o:'s1',by:'s0',n:3,twr:'Exhaust each unit damaged this way.',src:'s0-src'},{'s1-k1':1,[B1]:2},'Kimogila'); await W(400); ts=T.pendingTrigs(); for(const t of ts){ T.clearTrig(t.id); const fe=T.trigFx(t); if(fe) T.applyFx2(t.s,{...fe,srcCtl:t.s},null,t.n,t.src); } await W(300);
+out.push(ok(X('s1-k1').ex && !X('s1-b').ex,'Kimogila: only the units damaged this way are exhausted')); clr();
+// 12 Childsen, Calculated Lethality, Great Progenitor, Forced Pacification
+const VGc=C.find(c=>c.t==='Unit'&&(c.as||[]).includes('Vigilance')); for (const i of T.zoneList('s0','hand')) T.sp('s0',{cards:{[i]:{...X(i),z:'discard'}}}); PUT('s0','s0-v1',VGc,'hand'); PUT('s0','s0-v2',VGc,'hand'); PUT('s0','s0-ch',BM,'ground');
+await AP("Reveal up to 4{vigilance} cards from your hand. For each card revealed this way, give an Experience token to this unit.",null,'s0-ch'); pk=T.GAME.meta.cpick; out.push(ok(pk&&(pk.elig||pk.ids).length===2,'Lieutenant Childsen: choose Vigilance cards to reveal')); await PK(['s0-v1','s0-v2']); await W(300);
+for(const t of T.pendingTrigs()){ T.clearTrig(t.id); const fe=T.trigFx(t); if(fe) T.applyFx2(t.s,{...fe,srcCtl:t.s},null,t.n,t.src); } await W(400); out.push(ok(X('s0-ch').xp===2,'Lieutenant Childsen: one Experience per card revealed')); clr();
+const UPc=C.find(c=>c.t==='Upgrade'&&!/Pilot|Fortify/.test(JSON.stringify(c))); PUT('s1','s1-cl',BM,'ground'); PUT('s1','s1-u1',UPc,'up',{at:'s1-cl'}); PUT('s1','s1-u2',UPc,'up',{at:'s1-cl'}); T.defeat('s1-cl'); await W(400);
+k=k0(); T.fire([{src:'s0-src',n:'Calculated Lethality',lab:'then',body:'For each upgrade that was on that unit, give an Experience token to a friendly unit.',cref:'s1-cl'}],'s0'); await W(300); ts=T.pendingTrigs(); out.push(ok(ts.length===2,'Calculated Lethality: one Experience per upgrade that was on the defeated unit ('+ts.length+')')); clr();
+PUT('s0','s0-src',BM,'ground'); await AP("You may give a Weakness token to this unit. If you do, create a Beast token for each Weakness token on this unit.",null,'s0-src'); ts=T.pendingTrigs(); const tw1=ts.find(t=>t.fx&&t.fx.type==='weakself'); out.push(ok(!!tw1,'Great Progenitor: you choose whether to give it a Weakness token'));
+if(tw1){ T.clearTrig(tw1.id); k=k0(); T.resolveAsk2(tw1.fx,true,tw1.n,tw1.src); await W(300); for(const t of T.pendingTrigs()){ T.clearTrig(t.id); const fe=T.trigFx(t); if(fe) T.applyFx2(t.s,{...fe,srcCtl:t.s},null,t.n,t.src); } await W(400); out.push(ok(X('s0-src').wk===1&&/creates 1 Beast/.test(LG(k)),'Great Progenitor: Weakness given, a Beast per Weakness token')); } clr(); T.setCard('s0-src',{wk:0});
+e=R("exhaust 2 enemy units."); out.push(ok(e&&e.k==='exhaust'&&e.left===2&&/enemy/.test(e.w),'Forced Pacification: exhaust 2 enemy units'));
+return out.join('\n');

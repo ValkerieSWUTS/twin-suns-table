@@ -1,0 +1,55 @@
+const ok=(c,m)=>(c?'ok ':'FAIL ')+m; const out=[]; T.GAME.meta.seats.s1.bot=0; const X=i=>T.inst(i); const R=b=>T.readFx(b);
+const BM=F('Battlefield Marine'), WA=F('Wampa'); const clrT=()=>{ for (const t of T.pendingTrigs()) T.clearTrig(t.id); }; const clr=()=>{ clrT(); T.mp({cpick:null,cpq:[]}); };
+const EV=(b,src='s0-src',s='s0')=>T.evalCond(s,b,src); const TB=()=>T.pendingTrigs().map(t=>t.body);
+const l0=()=>Object.keys(T.GAME.log?.e||{}).length; const LG=k=>Object.values(T.GAME.log?.e||{}).sort((a,b)=>a[0]-b[0]).slice(k).map(x=>x[2]).join(' | ');
+const AP=async(b,t=null,src='s0-src',s='s0')=>{ const e=R(b); if(!e){ out.push('FAIL parse: '+b); return null; } T.applyFx2(s,{...e,srcCtl:s},t,'Test',src); await W(300); return e; };
+const G=(n,f)=>C.find(c=>c.n===n&&(!f||f(c)));
+PUT('s0','s0-src',BM,'ground'); PUT('s1','s1-a',BM,'ground'); PUT('s1','s1-b',WA,'ground');
+// defeated this way counts lethal damage before the sweep
+T.setCREF('s1-a'); T.setCard('s1-a',{d:9}); out.push(ok(EV("it's defeated this way")===true,'defeated this way: lethal damage counts before the sweep')); T.setCard('s1-a',{d:0}); out.push(ok(EV("it's defeated this way")===false,'defeated this way: survivor is false'));
+// milled card is "it"
+DECK('s0',[C.find(c=>c.t==='Unit'&&c.c===7),BM,BM]); let k=l0(); await AP('Discard a card from your deck. If it costs 6 or more, give a Shield token to this unit.'); const sh0=X('s0-src').sh||0; out.push(ok((X('s0-src').sh||0)>0,'Jar Jar style: discarded 7-cost card meets "if it costs 6 or more" ('+LG(k)+')')); T.setCREF(T.GAME.meta.lastmill[0]); out.push(ok(EV('it has an odd cost')===true,'Shuttle Tydirium style: odd cost of the discarded card')); T.setCard('s0-src',{sh:0}); clr();
+// it's a Clone
+const CL=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Clone')); PUT('s0','s0-cl',CL,'ground'); T.setCREF('s0-cl'); out.push(ok(EV("it's a Clone")===true,"Remove the Chip: it's a Clone")); T.setCREF('s1-b'); out.push(ok(EV("it's a Clone")===false,'Wampa is not a Clone'));
+// Grievous lightsabers
+const LS=C.find(c=>c.t==='Upgrade'&&(c.tr||[]).includes('Lightsaber')); for (let i=0;i<4;i++) PUT('s0','s0-ls'+i,LS,'up',{at:'s0-src'}); out.push(ok(EV('this unit has 4 or more Lightsaber upgrades attached to him')===true,'Grievous: 4 Lightsaber upgrades attached')); T.sp('s0',{cards:{'s0-ls3':{...X('s0-ls3'),z:'discard'}}}); out.push(ok(EV('this unit has 4 or more Lightsaber upgrades attached to him')===false,'Grievous: 3 is not enough'));
+const de=R('Defeat 4 enemy units.'); out.push(ok(de&&de.k==='defn','Defeat 4 enemy units parses'));
+PUT('s1','s1-c',BM,'space'); await AP('Defeat 4 enemy units.'); let pk=T.GAME.meta.cpick; out.push(ok(pk&&pk.min===3&&pk.max===3,'Defeat N: picks all 3 when fewer than 4 enemies')); if (pk){ T.pickDone(pk,pk.ids); await W(400); } out.push(ok(!['s1-a','s1-b','s1-c'].some(i=>['ground','space'].includes(X(i).z)),'Defeat N: chosen units defeated')); clr();
+PUT('s1','s1-a',BM,'ground'); PUT('s1','s1-b',WA,'ground');
+// opponent controls no space units
+out.push(ok(EV('an opponent controls no space units')===true,"You're All Clear, Kid: opponent has no space units")); PUT('s1','s1-sp',C.find(c=>c.t==='Unit'&&(c.ar||[]).includes('Space')),'space'); out.push(ok(EV('an opponent controls no space units')===false,'...false once they do'));
+// Resonate
+const LD=T.zoneList('s0','leader')[0]; const lt=(T.def(X(LD)).tr||[])[0]; const SH=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes(lt)); PUT('s0','s0-sh',SH,'ground'); out.push(ok(EV('a friendly non-leader unit shares a Trait with a friendly leader')===true,'Resonate: shares a Trait with the leader ('+lt+')'));
+// Surveillance Cruiser base list
+const B1=T.zoneList('s1','base')[0]; const btr=(T.def(X(B1)).tr||[])[0]||'Hoth'; const body=`If an opponent controls an ${btr}, Kashyyyk, Naboo, or Tatooine base, draw a card.`; const h0=T.zoneList('s0','hand').length; DECK('s0',[BM,BM,BM]); T.fire([{src:'s0-src',n:'SC',lab:'When Played',body}],'s0'); await W(300); const tr2=T.pendingTrigs()[0]; if(tr2){ T.clearTrig(tr2.id); const e=T.trigFx(tr2); if(e) T.applyFx2('s0',{...e,srcCtl:'s0'},null,'SC','s0-src'); await W(300);} out.push(ok(T.zoneList('s0','hand').length===h0+1,'Surveillance Cruiser: matching base, draws ('+btr+')'));
+out.push(ok(EV('an opponent controls an Endor/Naboo base')===((T.def(X(B1)).tr||[]).some(t=>/Endor|Naboo/.test(t))),'base list false for other planets')); clr();
+// Luthen: attacked this action
+T.mp({actn:5}); T.phAdd('at','s0',{iid:'s0-src',an:5,tr:[]}); T.setCREF('s0-src'); out.push(ok(EV('it attacked this action')===true,'Luthen: it attacked this action')); T.mp({actn:6}); out.push(ok(EV('it attacked this action')===false,'Luthen: a later action is false'));
+// Thermal Detonator: was ready
+PUT('s0','s0-td',BM,'ground'); T.defeat('s0-td'); await W(200); out.push(ok(EV('this unit was ready','s0-td')===true,'Thermal Detonator: unit was ready when defeated')); PUT('s0','s0-td2',BM,'ground',{ex:true}); T.defeat('s0-td2'); await W(200); out.push(ok(EV('this unit was ready','s0-td2')===false,'...exhausted is false'));
+// Boba Fett
+T.setCard('s1-b',{ex:true,pr:0}); T.mp({patk:{a:'s0-src',t:'s1-b'}}); out.push(ok(EV("this unit is attacking an exhausted unit that didn't enter play this round")===true,'Boba Fett: exhausted defender from an earlier round')); T.setCard('s1-b',{pr:T.GAME.meta.round}); out.push(ok(EV("this unit is attacking an exhausted unit that didn't enter play this round")===false,'Boba Fett: entered this round is false')); T.mp({patk:null});
+// Ebon Hawk disclosed
+const HE=C.find(c=>c.t==='Unit'&&(c.as||[]).includes('Heroism')&&!(c.as||[]).includes('Villainy')); PUT('s0','s0-he',HE,'hand'); T.mp({disc0:['s0-he']}); out.push(ok(EV('you disclosed{heroism}')===true&&EV('you disclosed{villainy}')===false,'Ebon Hawk: disclosed aspects'));
+// Kylo discarded an upgrade
+const UP=C.find(c=>c.t==='Upgrade'); PUT('s0','s0-up',UP,'discard'); T.mp({tw:{n:1,ids:['s0-up']}}); out.push(ok(EV('you discarded an upgrade this way')===true,'Kylo Ren: discarded an upgrade'));
+// Secret Marriage / AAT
+T.mp({lgrp:{k:T.phaseKey(),ids:['s1-a']}}); out.push(ok(EV('you give a Shield to an enemy unit this way')===true,'Secret Marriage: shield given to an enemy')); out.push(ok(EV('no friendly units were damaged by this ability')===true,'AAT Incinerator: no friendly damaged'));
+T.mp({lgrp:{k:T.phaseKey(),ids:['s0-src']}}); out.push(ok(EV('no friendly units were damaged by this ability')===false,'AAT Incinerator: friendly damaged is false'));
+// Do or Do Not without the Force
+T.sp('s0',{force:false}); T.GAME.seats.s0.force=false; DECK('s0',[BM,BM,BM]); let hh=T.zoneList('s0','hand').length; await AP('You may use the Force (lose your Force token). If you do, draw 2 cards. If you do not, draw a card.'); for (const t of T.pendingTrigs()) { T.clearTrig(t.id); const e=T.trigFx(t); if (e) T.applyFx2('s0',{...e,srcCtl:'s0'},null,'D','s0-src'); } await W(300); out.push(ok(T.zoneList('s0','hand').length===hh+1,'Do or Do Not: no Force, draws 1'));
+k=l0(); T.sp('s0',{force:true}); T.GAME.seats.s0.force=true; DECK('s0',[BM,BM,BM,BM]); hh=T.zoneList('s0','hand').length; await AP('You may use the Force (lose your Force token). If you do, draw 2 cards. If you do not, draw a card.'); for (const t of T.pendingTrigs()) { T.clearTrig(t.id); const e=T.trigFx(t); if (e) T.applyFx2('s0',{...e,srcCtl:'s0'},null,'D','s0-src'); } await W(300); out.push(ok(T.zoneList('s0','hand').length===hh+2,'Do or Do Not: with the Force, draws 2 only ('+(T.zoneList('s0','hand').length-hh)+' '+LG(k)+')')); clr();
+// Warrior of Clan Ordo: can't disclose -> 2 damage to own base
+for (const i of T.zoneList('s0','hand')) T.sp('s0',{cards:{[i]:{...X(i),z:'discard'}}}); const B0=T.zoneList('s0','base')[0]; const bd=X(B0).d||0; await AP('You may disclose{aggression}(reveal a card from your hand with this aspect icon). If you don\'t, deal 2 damage to your base.'); for (const t of T.pendingTrigs()) { T.clearTrig(t.id); const e=T.trigFx(t); if (e) T.applyFx2('s0',{...e,srcCtl:'s0'},null,'W','s0-src'); } await W(300); out.push(ok((X(B0).d||0)===bd+2,'Warrior of Clan Ordo: no disclose, 2 damage to your base')); clr();
+// Baylan
+const be=R("Give a friendly unit +2/+2 for this phase if it's the only unit you control in its arena."); PUT('s0','s0-spc',WA,'space'); const tg=T.fxTargets(be,'s0','s0-x'); out.push(ok(tg.length===1&&tg[0]==='s0-spc','Baylan Skoll: only the lone unit in its arena can be chosen'));
+// Morgan Elsbeth discount
+const me=R('The next unit you play this phase costs{cost_1}less if it shares a keyword with a friendly unit.'); out.push(ok(me&&me.k==='discwin'&&me.f.share==='kw','Morgan Elsbeth: discount needs a shared keyword'));
+// Phantom II docking
+const PH=G('Phantom II'), GH=C.find(c=>c.n==='The Ghost'&&c.t==='Unit'); PUT('s0','s0-ph',PH,'space',{d:2}); PUT('s0','s0-gh',GH,'space'); T.fire([{src:'s0-ph',n:'Phantom II',lab:'Action',body:"If this card is a unit, attach it as an upgrade to The Ghost. (It's no longer a unit. Defeat all upgrades on it and remove all damage from it.)"}],'s0'); await W(300); for (const t of T.pendingTrigs()) { T.clearTrig(t.id); const e=T.trigFx(t); if (e) T.applyFx2('s0',{...e,srcCtl:'s0'},null,'Phantom II','s0-ph'); } await W(300); out.push(ok(X('s0-ph').z==='up'&&X('s0-ph').at==='s0-gh'&&!X('s0-ph').d,'Phantom II: docks on The Ghost as an upgrade, damage removed')); clr();
+// Breach with Overwhelm
+const OW=C.find(c=>c.t==='Unit'&&(c.ar||[]).includes('Ground')&&/^Overwhelm/m.test(c.tx||'')&&c.p>=4); PUT('s0','s0-ow',OW,'ground'); PUT('s1','s1-w1',BM,'ground'); const bb=X(B1).d||0; await AP('A friendly unit deals damage equal to its power to an enemy unit in its arena. If the friendly unit has Overwhelm, deal the excess damage to an enemy base.');
+pk=T.GAME.meta.cpick; if (pk) { T.pickDone(pk,['s0-ow']); await W(300); } pk=T.GAME.meta.cpick; if (pk) { T.pickDone(pk,['s1-w1']); await W(400); } const ex=T.pendingTrigs().find(t=>/enemy base/.test(t.body)); out.push(ok(ex&&new RegExp('Deal '+(T.stats('s0-ow').p-3)).test(ex.body),'Breach: Overwhelm excess goes to an enemy base ('+(ex&&ex.body)+')'));
+// Guerilla Soldier: indirect then ready if a base was damaged
+clr(); PUT('s0','s0-gs',BM,'ground',{ex:true}); for (const i of T.ctlUnits('s1').map(u=>u.iid)) T.sp('s1',{cards:{[i]:{...X(i),z:'discard'}}}); await AP('Deal 3 indirect damage to a player. If a base is damaged this way, ready this unit.',null,'s0-gs'); await W(300); for (const t of T.pendingTrigs()) { T.clearTrig(t.id); const e=T.trigFx(t); if (e) T.applyFx2('s0',{...e,srcCtl:'s0'},null,'GS','s0-gs'); } await W(300); out.push(ok(!X('s0-gs').ex,'Guerilla Soldier: base damaged, unit readies'));
+return out.join('\n');

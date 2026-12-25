@@ -1,0 +1,14 @@
+const ok=(c,m)=>(c?'ok ':'FAIL ')+m; const out=[]; T.GAME.meta.seats.s1.bot=0; const X=i=>T.inst(i);
+const k0=()=>Object.keys(T.GAME.log?.e||{}).length; const LG=k=>Object.values(T.GAME.log?.e||{}).sort((a,b)=>a[0]-b[0]).slice(k).map(x=>x[2]).join(' | ');
+const BM=F('Battlefield Marine'), WA=F('Wampa'); PUT('s1','s1-b',WA,'ground');
+// Expendable Mercenary
+const EM=C.find(c=>c.n==='Expendable Mercenary'); PUT('s0','s0-em',EM,'discard'); const r0=T.zoneList('s0','resource').length; let e=T.readFx("You may resource this unit from its owner's discard pile.");
+out.push(ok(e&&e.k==='resthis'&&!/\S/.test(e.rest||''),'Expendable Mercenary: reads the whole sentence, nothing left over'));
+T.applyFx2('s0',{...e,srcCtl:'s0'},null,'Expendable Mercenary','s0-em'); await W(400); out.push(ok(X('s0-em').z==='resource'&&T.zoneList('s0','resource').length===r0+1&&!T.pendingTrigs().length,'Expendable Mercenary: goes from the discard pile to resources, no leftover step'));
+// Darth Maul's Lightsaber
+const b="If attached unit is Darth Maul, you may attack with him. For this attack, he gains Overwhelm and can't attack bases.";
+PUT('s0','s0-bm',BM,'ground'); PUT('s0','s0-ls',C.find(c=>c.n==="Darth Maul's Lightsaber"),'up',{at:'s0-bm'}); let c=T.applyConditions(b,'s0','s0-ls'); out.push(ok(!/\S/.test(c.body||''),'Lightsaber on a non-Maul unit: nothing happens, not even the Overwhelm part ('+JSON.stringify(c.body)+')'));
+const DM=C.find(c=>c.n==='Darth Maul'&&c.t==='Unit'&&(c.ar||[]).includes('Ground')); PUT('s0','s0-dm',DM,'ground'); PUT('s0','s0-ls2',C.find(c=>c.n==="Darth Maul's Lightsaber"),'up',{at:'s0-dm'});
+e=T.readFx(b); out.push(ok(e&&e.k==='maulsaber','Lightsaber: reads the whole ability')); let k=k0(); T.applyFx2('s0',{...e,srcCtl:'s0'},null,"Darth Maul's Lightsaber",'s0-ls2'); await W(400); const ts=T.pendingTrigs(); const ta=ts.find(t=>t.fx&&t.fx.k==='attackwith');
+out.push(ok(!!ta&&ta.fx.noBase&&ta.fx.bonus&&ta.fx.bonus.ow,'Lightsaber on Darth Maul: offers his attack with Overwhelm, units only ('+LG(k).slice(0,160)+')'));
+return out.join('\n');

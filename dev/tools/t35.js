@@ -1,0 +1,23 @@
+const { chromium } = require('playwright-core');
+(async () => { const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] }); const p = await b.newPage({ viewport: { width: 1500, height: 1000 } }); const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.dismiss());
+  await p.goto('http://127.0.0.1:8123/index.html#solo'); await p.waitForSelector('#sdeck'); await p.waitForTimeout(500);
+  await p.selectOption('#sn', '1'); await p.selectOption('#sai', 'off').catch(() => {}); await p.click('[data-act=solo]'); await p.waitForTimeout(1500);
+  const r = await p.evaluate(() => { const T = window.__ts, C = T.CARDS; const F = (n, s) => C.find(c => c.n === n && (!s || c.s === s)); const r = {};
+    const clear = () => { for (const s of ['s0', 's1']) { const old = {}; for (const i in T.GAME.seats[s].cards) if (!['base', 'leader'].includes(T.GAME.seats[s].cards[i].z)) old[i] = { z: 'gone' }; T.sp(s, { cards: old }); } };
+    const put = (s, id, c, z, extra = {}) => T.sp(s, { cards: { [id]: { c: c.id, z, k: T.nk(), ex: false, d: 0, ...extra } } });
+    const kw = id => T.def(T.inst(id)).kw && [...new Set([...(T.def(T.inst(id)).gkw || [])])] ;
+    const K = id => { const d = T.def(T.inst(id)); return ['Ambush', 'Grit', 'Hidden', 'Overwhelm', 'Raid', 'Restore', 'Saboteur', 'Sentinel', 'Shielded', 'Support'].filter(k => d && T.hasKw ? T.hasKw(d, k) : false).map(k => ['Raid', 'Restore'].includes(k) ? k + ' ' + T.kwNum(d, k, id) : k).join(','); };
+    T.mp({ phase: 'action', round: 1, active: 's0', status: 'playing' });
+    clear(); const vet = F('501st Veteran'); put('s0', 's0-V', vet, 'ground'); r.vetUndamaged = K('s0-V'); T.setCard('s0-V', { d: 1 }); r.vetDamaged = K('s0-V');
+    clear(); const oppo = F('Oppo Rancisis'); put('s0', 's0-O', oppo, 'ground'); r.oppoAlone = K('s0-O');
+    put('s0', 's0-SE', C.find(c => c.t === 'Unit' && /^Sentinel/.test(c.tx || '') && (c.ar || []).includes('Ground') && c.tx.split('\n').length === 1), 'ground');
+    put('s0', 's0-RA', C.find(c => c.t === 'Unit' && /^Raid 1/.test(c.tx || '') && c.tx.split('\n').length === 1), 'ground'); r.oppoWithSentinelRaid = K('s0-O');
+    clear(); const gid = F('Moff Gideon', 'Indomitable Warlord'); put('s0', 's0-G', gid, 'ground', { side: 'U' }); r.gideonEmpty = K('s0-G');
+    const impS = C.find(c => c.t === 'Unit' && (c.tr || []).includes('Imperial') && /^Sentinel/.test(c.tx || '')); const impO = C.find(c => c.t === 'Unit' && (c.tr || []).includes('Imperial') && /^Overwhelm/.test(c.tx || ''));
+    put('s0', 's0-D1', impS, 'discard'); put('s0', 's0-D2', impO, 'discard'); r.gideonDiscard = K('s0-G'); r.gideonNames = [impS.n, impO.n];
+    clear(); const nexu = F('Hunting Nexu'); put('s0', 's0-N', nexu, 'ground'); r.nexuAlone = K('s0-N'); put('s0', 's0-AG', C.find(c => c.t === 'Unit' && (c.as || []).includes('Aggression') && !c.tx), 'ground'); r.nexuWithAggro = K('s0-N');
+    clear(); const hero = C.find(c => c.t === 'Unit' && (c.as || []).includes('Heroism') && !c.tx && (c.ar || []).includes('Ground')); put('s0', 's0-H', hero, 'ground'); r.heroPlain = K('s0-H'); put('s0', 's0-CL', F('Constructed Lightsaber'), 'up', { at: 's0-H' }); r.heroWithSaber = K('s0-H');
+    r.printedSentinel = K('s0-H') ; clear(); put('s0', 's0-PS', C.find(c => c.t === 'Unit' && /^Sentinel/.test(c.tx || '')), 'ground'); r.plainSentinel = K('s0-PS');
+
+    return r; });
+  r.errs = errs; console.log(JSON.stringify(r, null, 1)); await b.close(); })();
