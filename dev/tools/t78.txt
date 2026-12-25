@@ -1,0 +1,47 @@
+const out=[]; const ok=(c,m)=>out.push((c?'ok ':'FAIL ')+m); const X=i=>T.inst(i);
+const Ld=(n,s)=>C.find(c=>c.t==='Leader'&&c.n===n&&c.s===s);
+const fighter=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Fighter')&&(c.ar||[]).includes('Space')&&!c.tx&&c.c<=3);
+const transport=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Transport')&&(c.tr||[]).includes('Vehicle')&&!c.tx);
+const nonF=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Vehicle')&&!(c.tr||[]).includes('Fighter')&&!c.tx&&(c.ar||[]).includes('Space'));
+const plain=C.find(c=>c.t==='Unit'&&!(c.tr||[]).includes('Vehicle')&&!c.tx&&(c.ar||[]).includes('Ground'));
+const setup=(L,veh,id)=>{ PUT('s0','s0-v'+id,veh,(veh.ar||['Space'])[0].toLowerCase()); PUT('s0','s0-l'+id,L,'leader',{side:'L'}); T.deployLeaderPilot('s0-l'+id,'s0-v'+id,true); return 's0-v'+id; };
+const OA=v=>T.timedAbilities(v,'On Attack').map(a=>a.body);
+RES('s0',8);
+// Kazuda
+let v=setup(Ld('Kazuda Xiono','Best Pilot in the Galaxy'),fighter,1);
+ok(X('s0-l1').z==='up'&&X('s0-l1').at===v,'Kazuda attached as pilot');
+ok(T.isLdrU(v)&&T.zLdr(v),'Kazuda: attached unit is a leader unit');
+ok(OA(v).some(b=>/lose all abilities for this round/.test(b)),'Kazuda: vehicle gains the On Attack ability '+JSON.stringify(OA(v)));
+const p0=T.stats(v).p; ok(p0===(fighter.p||0)+3,'Kazuda +3/+3: power '+p0);
+PUT('s1','s1-u1',plain,'ground'); const defNL=T.readFx('Defeat a non-leader unit.'); const tg=T.fxTargets(defNL,'s1',null)||[]; ok(!tg.includes(v)&&tg.includes('s1-u1'),'non-leader effects can\'t target it');
+// detach: the leader goes back and the unit stops being a leader unit
+T.moveTo('s0-l1','leader'); await W(200); ok(!T.isLdrU(v)&&!OA(v).some(b=>/lose all abilities/.test(b)),'pilot gone: no longer a leader unit and the ability is gone');
+// Asajj: Grit + On Attack
+v=setup(Ld('Asajj Ventress','I Work Alone'),fighter,2); ok(T.isLdrU(v),'Asajj: leader unit'); ok(T.hasKw(T.def(X(v)),'Grit')||T.kwOf(v)?.includes?.('Grit'),'Asajj: gains Grit'); ok(OA(v).some(b=>/deal 1 damage to a friendly unit/i.test(b)),'Asajj: gains On Attack');
+// Lando: Sentinel
+v=setup(Ld('Lando Calrissian','Buying Time'),fighter,3); ok(T.isLdrU(v),'Lando: leader unit'); ok(T.hasKw(T.def(X(v)),'Sentinel')||(T.kwOf(v)||[]).includes?.('Sentinel'),'Lando: gains Sentinel');
+// Wedge, Vonreg
+v=setup(Ld('Wedge Antilles','Leader of Red Squadron'),fighter,4); ok(T.isLdrU(v)&&OA(v).some(b=>/next Pilot card/i.test(b)),'Wedge: leader unit + On Attack');
+v=setup(Ld('Major Vonreg','Red Baron'),fighter,5); ok(T.isLdrU(v)&&OA(v).some(b=>/\+1\/\+0/.test(b)),'Vonreg: leader unit + On Attack');
+// Luke: only on a Fighter
+v=setup(Ld('Luke Skywalker','Hero of Yavin'),fighter,6); ok(T.isLdrU(v)&&OA(v).some(b=>/3 damage/.test(b)),'Luke on a Fighter gains On Attack');
+if(nonF){ v=setup(Ld('Luke Skywalker','Hero of Yavin'),nonF,7); ok(T.isLdrU(v)&&!OA(v).some(b=>/3 damage/.test(b)),'Luke on a non-Fighter: leader unit, no On Attack ('+nonF.n+')'); }
+// Rio: Saboteur, +1/+0 on a Transport
+if(transport){ v=setup(Ld('Rio Durant','Wisecracking Wheelman'),transport,8); ok(T.isLdrU(v)&&(T.hasKw(T.def(X(v)),'Saboteur')||(T.kwOf(v)||[]).includes?.('Saboteur')),'Rio: leader unit + Saboteur'); ok(T.stats(v).p===(transport.p||0)+3+1,'Rio on a Transport +1/+0: '+T.stats(v).p+' base '+transport.p); }
+// Vader, Boba, Han: leader unit
+for (const [n,s,i] of [['Darth Vader','Victor Squadron Leader',9],['Boba Fett','Any Methods Necessary',10],['Han Solo','Never Tell Me the Odds',11]]) { v=setup(Ld(n,s),fighter,i); ok(T.isLdrU(v),n+': leader unit'); }
+// Kazuda's gained On Attack really fires when the vehicle attacks
+CLR(); RES('s0',4); const kz=Ld('Kazuda Xiono','Best Pilot in the Galaxy'); const f2=fighter; PUT('s0','s0-k1',f2,'space'); PUT('s0','s0-kl',kz,'leader',{side:'L'}); T.deployLeaderPilot('s0-kl','s0-k1',true); PUT('s0','s0-k2',plain,'ground');
+T.GAME.meta.seats.s1.bot=0; T.startAttack('s0-k1',T.baseOf('s1'),T.simAttack('s0-k1',T.baseOf('s1'))); await W(900);
+const tk=T.pendingTrigs().find(t=>/lose all abilities/.test(t.body)); ok(!!tk||/Kazuda|lose all abilities/.test(LOG(8).join(' ')),'Kazuda pilot: On Attack fires on attack '+JSON.stringify(TR())+' '+LOG(8).join(' | ')+' pk '+(T.GAME.meta.cpick?.op||''));
+// Jedi Lightsaber (its gained On Attack was never read before): the defender gets -2/-2 for this phase
+CLR(); const js=C.find(c=>c.n==='Jedi Lightsaber'); const fu=C.find(c=>c.t==='Unit'&&(c.tr||[]).includes('Force')&&(c.ar||[]).includes('Ground')&&!c.tx); const big=C.find(c=>c.t==='Unit'&&(c.ar||[]).includes('Ground')&&!c.tx&&c.h>=5);
+PUT('s0','s0-j1',fu,'ground'); PUT('s0','s0-j2',js,'up',{at:'s0-j1'}); PUT('s1','s1-j3',big,'ground'); const h0=T.stats('s1-j3').h;
+T.startAttack('s0-j1','s1-j3',T.simAttack('s0-j1','s1-j3')); await W(900); for(const t of T.pendingTrigs()){ const b=document.querySelector(`[data-act=trig-apply][data-id="${t.id}"]`); if(b){ b.click(); await W(500); } }
+await W(500); ok(LOG(12).some(l=>/gets -2\/-2 for this phase/.test(l)),'Jedi Lightsaber on a Force unit: defender gets -2/-2 '+LOG(5).join(' | '));
+// Traitorous: take control of a non-leader unit costing 3 or less while attached
+CLR(); const tr=C.find(c=>c.n==='Traitorous'); const cheap=C.find(c=>c.t==='Unit'&&(c.ar||[]).includes('Ground')&&!c.tx&&c.c<=3); const dear=C.find(c=>c.t==='Unit'&&(c.ar||[]).includes('Ground')&&!c.tx&&c.c>=5);
+PUT('s1','s1-t1',cheap,'ground'); PUT('s0','s0-t2',tr,'hand'); T.attach('s0-t2','s1-t1'); await W(300); ok(T.ctrlOf({sid:'s1',x:X('s1-t1')})==='s0','Traitorous: you take control of the 3-or-less unit');
+T.moveTo('s0-t2','discard'); await W(300); ok(T.ctrlOf({sid:'s1',x:X('s1-t1')})==='s1','Traitorous detached: the owner takes it back');
+PUT('s1','s1-t3',dear,'ground'); PUT('s0','s0-t4',tr,'hand'); T.attach('s0-t4','s1-t3'); await W(300); ok(T.ctrlOf({sid:'s1',x:X('s1-t3')})==='s1','Traitorous on a 5+ cost unit: no control change');
+return out.join('\n');
