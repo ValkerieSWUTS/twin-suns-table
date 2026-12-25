@@ -651,6 +651,19 @@ function mulligan(sid) {
   const cards = {}; for (const i of hand) cards[i] = { z: 'deck' }; for (const i of nh) cards[i] = { z: 'hand', k: nk() };
   sp(sid, { deck, cards, mull: true }); log(`${seatName(sid)} mulligans`);
 }
+// the normal resource step: 2 cards once at setup (after any mulligan), then 1 card in each regroup phase after drawing 2.
+// Manual moves into resources from the table tools follow the same rule; a card ability being resolved (pending trigger, pick or click mode) is not limited.
+function resBlock(sid, from) {
+  const m = GAME.meta, st = GAME.seats[sid]; if (!m || m.status !== 'playing' || !st) return null;
+  if (UI.mode || m.cpick || pendingTrigs().length) return null;
+  if (m.phase === 'setup') return st.setup === 1 && resCount(sid).all < 2 && from === 'hand' ? 'Use the Setup panel: click up to 2 cards in your hand, then press Resource.' : 'At setup you resource 2 cards once (after any mulligan), and no more until the regroup phase.';
+  if (from !== 'hand') return null;
+  if (m.phase === 'regroup') return st.rgDraw !== m.round ? 'Draw 2 first, then you may resource 1 card.' : st.rgRes === m.round ? 'You already resourced a card this regroup phase.' : null;
+  if (m.phase === 'action') return 'You can only resource cards from your hand at setup (2) and once in each regroup phase (1). Card abilities that resource cards still work.';
+  return null;
+}
+function drawBlock(sid) { const m = GAME.meta, st = GAME.seats[sid]; if (m?.status !== 'playing' || UI.mode || pendingTrigs().length) return null; if (m.phase === 'setup') return 'No drawing at setup: you draw 6, may mulligan once, then resource 2. You draw 2 in the regroup phase.'; if (m.phase === 'regroup' && st && st.rgDraw !== m.round) return 'Use Draw 2 on the Regroup panel.'; return null; }
+function resNote(sid, from) { const m = GAME.meta, st = GAME.seats[sid]; if (from === 'hand' && m?.phase === 'regroup' && st && !UI.mode && !pendingTrigs().length) sp(sid, { rgRes: m.round }); }
 function order() { return GAME.meta.order || []; }
 function live() { return order().filter(s => !GAME.seats[s]?.elim); }
 function nextActive(from) { const o = order(), i = o.indexOf(from); for (let k = 1; k <= o.length; k++) { const s = o[(i + k) % o.length]; const st = GAME.seats[s]; if (st && !st.elim && !st.passed) return s; } return null; }
@@ -902,7 +915,7 @@ function tick() {
   }
   schedule(); if (typeof aiTick === 'function') aiTick();
 }
-function autoBotSetup(s) { const h = zoneList(s, 'hand'); const cards = {}; h.slice(0, 2).forEach(i => cards[i] = { z: 'resource', ex: false, k: nk() }); sp(s, { cards, setup: 2 }); }
+function autoBotSetup(s) { if (GAME.seats[s].setup !== 1 || resCount(s).all > 0) return; const h = zoneList(s, 'hand'); const cards = {}; h.slice(0, 2).forEach(i => cards[i] = { z: 'resource', ex: false, k: nk() }); sp(s, { cards, setup: 2 }); }
 
 // lobby / multiplayer
 async function createTable(name, max, deckId) {
@@ -4313,9 +4326,14 @@ function keepVal(sid, iid) {
   const c = def(inst(iid)), res = resCount(sid).all; let v = c.t === 'Event' ? (effectOf(c.tx) ? 3 : 1) : c.t === 'Upgrade' ? 2 : cardVal(c);
   const cost = costOf(sid, c); if (cost > res + 3) v -= (cost - res - 3) * 1.5; if (penalty(sid, c)) v -= 2; return v;
 }
+let AI_SETUP = 0; // a mulligan's state change runs tick() at once, which must not start this bot's setup a second time
 function aiSetup(s) {
+  if (AI_SETUP || GAME.seats[s].setup !== 1 || resCount(s).all > 0) return;
+  AI_SETUP++; try { aiSetup0(s); } finally { AI_SETUP--; }
+}
+function aiSetup0(s) {
   const lvl = aiLevel(); let h = zoneList(s, 'hand');
-  if (lvl !== 'easy' && !GAME.seats[s].mull && h.filter(i => (def(inst(i)).c || 0) <= 3).length < 2) { mulligan(s); h = zoneList(s, 'hand'); }
+  if (lvl !== 'easy' && !GAME.seats[s].mull && h.filter(i => (def(inst(i)).c || 0) <= 3).length < 2) { mulligan(s); h = zoneList(s, 'hand'); if (GAME.seats[s].setup !== 1 || resCount(s).all > 0) return; }
   const pick = lvl === 'easy' ? shuffle([...h]).slice(0, 2) : h.sort((a, b) => keepVal(s, a) - keepVal(s, b)).slice(0, 2);
   const cards = {}; pick.forEach(i => cards[i] = { z: 'resource', ex: false, k: nk() }); sp(s, { cards, setup: 2 });
   log(`${seatName(s)} keeps ${h.length - 2} and resources 2`);
@@ -4323,7 +4341,7 @@ function aiSetup(s) {
 function aiRegroup(s) {
   if (GAME.seats[s].rgDraw !== GAME.meta.round) regroupDraw(s);
   const h = zoneList(s, 'hand'), res = resCount(s).all;
-  if (h.length && (res < 7 || h.length > 4)) { const w = h.sort((a, b) => keepVal(s, a) - keepVal(s, b))[0]; moveTo(w, 'resource', { ex: false }); log(`${seatName(s)} resources a card`); }
+  if (GAME.seats[s].rgRes !== GAME.meta.round && h.length && (res < 7 || h.length > 4)) { const w = h.sort((a, b) => keepVal(s, a) - keepVal(s, b))[0]; moveTo(w, 'resource', { ex: false }); sp(s, { rgRes: GAME.meta.round }); log(`${seatName(s)} resources a card`); }
   regroupReady(s);
 }
 function withSeat(sid, f) { const v = GAME.view; GAME.view = sid; AI.busy = true; try { f(); } catch (e) { console.error(e); } finally { GAME.view = v; AI.busy = false; } }
@@ -4338,7 +4356,7 @@ function aiTick() {
   AI.timer = setTimeout(() => { AI.timer = 0; if (!GAME || AI.paused) return; const mm = GAME.meta; if (mm.phase !== m.phase || (mm.phase === 'action' && mm.active !== sid)) return aiTick(); withSeat(sid, job); aiTick(); }, ls.get('ts-aispeed', 900));
 }
 
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { bolsterCheck, purgeCard, evNoAb, hpdDef, hpdAtk, aiInherit, aiResolveTrig, firstActOk, aiArena, runEyeAld, runIfEach, fireFor, exploitN, exploitPlan, fireBounty, abilitiesOf, timedAbilities, resolveAttack, resolveIndirect, openPick, phaseKey, setCREF: v => { CREF = v; }, zAiPick, oneApply, readOne, sufFlt, insteadRw, actBlock: actionBlock, attackWithTargets, divTargets, divStart, altDiscIds, altDiscPlay, playMoves, clearTrig, phAdd, zValid, payRes, attachedTo, playForeign, attach, zApply, zAsk, resList, aiDivide, divTargets, resolveDivide, divStart, readDiv, dmgWatch, healWatch, aiAsk2, udmgN, winMatch, fireFor, takeCounter, targets, hasKw, kwOf, fxTargets, readLast, evalCond, countOf, aiTraitName, stats, playWatch, useLplay, lplayList, aiActionMoves, ctlUnits, noabOn, aiNameCard, applyNamed, namedBlock, allNames, costOf, resolveAsk2,  aiAsk2, readyRes, actionsOf, useAction, trigFx, pickDone, aiSetup, aiTick, evalCond, fireFor, render, countOf, startIndirect, aiIndirect, get AIS() { return AI; }, isBot, whileOk, readFx, costCond, costPer, discInfo, openWins, readDiscWin, runEop, bountyOf, entersReady, regroupReady, readRiders, applyRiders, afterAttack, condKw, iidOf, hasKw, createToken,  penalty, readyRes, hmenuFor, markActed, get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, homeArena, arenaBlock, aiAct, aiExec, aiPlots, moves, withSeat, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { resBlock, drawBlock, bolsterCheck, purgeCard, evNoAb, hpdDef, hpdAtk, aiInherit, aiResolveTrig, firstActOk, aiArena, runEyeAld, runIfEach, fireFor, exploitN, exploitPlan, fireBounty, abilitiesOf, timedAbilities, resolveAttack, resolveIndirect, openPick, phaseKey, setCREF: v => { CREF = v; }, zAiPick, oneApply, readOne, sufFlt, insteadRw, actBlock: actionBlock, attackWithTargets, divTargets, divStart, altDiscIds, altDiscPlay, playMoves, clearTrig, phAdd, zValid, payRes, attachedTo, playForeign, attach, zApply, zAsk, resList, aiDivide, divTargets, resolveDivide, divStart, readDiv, dmgWatch, healWatch, aiAsk2, udmgN, winMatch, fireFor, takeCounter, targets, hasKw, kwOf, fxTargets, readLast, evalCond, countOf, aiTraitName, stats, playWatch, useLplay, lplayList, aiActionMoves, ctlUnits, noabOn, aiNameCard, applyNamed, namedBlock, allNames, costOf, resolveAsk2,  aiAsk2, readyRes, actionsOf, useAction, trigFx, pickDone, aiSetup, aiTick, evalCond, fireFor, render, countOf, startIndirect, aiIndirect, get AIS() { return AI; }, isBot, whileOk, readFx, costCond, costPer, discInfo, openWins, readDiscWin, runEop, bountyOf, entersReady, regroupReady, readRiders, applyRiders, afterAttack, condKw, iidOf, hasKw, createToken,  penalty, readyRes, hmenuFor, markActed, get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, homeArena, arenaBlock, aiAct, aiExec, aiPlots, moves, withSeat, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
 
 // ---------- views ----------
 let VIEW = 'play';
@@ -4935,15 +4953,15 @@ async function handle(a, el, e) {
     case 'cancelmode': if (UI.mode?.kind === 'attack') clearSupport(UI.mode.iid); UI.mode = null; return schedule();
     case 'mull': return act(() => mulligan(v));
     case 'setupdone': sp(v, { setup: 2 }); log(`${seatName(v)} is ready`); return;
-    case 'rselgo': { const pick = (UI.rsel || []).filter(i => inst(i)?.z === 'hand'); if (!pick.length) return toast('Click cards in your hand to pick them first'); UI.rsel = []; return act(() => { const cards = {}; for (const i of pick) cards[i] = { z: 'resource', ex: false, k: nk() }; sp(v, { cards }); log(`${seatName(v)} resources ${pick.length} card${pick.length > 1 ? 's' : ''}`); if (resCount(v).all >= 2) { sp(v, { setup: 2 }); log(`${seatName(v)} is ready`); } }); }
+    case 'rselgo': { if (GAME.meta.phase !== 'setup' || GAME.seats[v]?.setup !== 1) return toast('Setup resourcing is finished'); const pick = (UI.rsel || []).filter(i => inst(i)?.z === 'hand' && i.split('-')[0] === v).slice(0, Math.max(0, 2 - resCount(v).all)); if (!pick.length) return toast('Click cards in your hand to pick them first'); UI.rsel = []; return act(() => { const cards = {}; for (const i of pick) cards[i] = { z: 'resource', ex: false, k: nk() }; sp(v, { cards }); log(`${seatName(v)} resources ${pick.length} card${pick.length > 1 ? 's' : ''}`); if (resCount(v).all >= 2) { sp(v, { setup: 2 }); log(`${seatName(v)} is ready`); } }); }
     case 'detclose': UI.sel = null; return schedule();
     case 'noop': return;
     case 'hplay': { hideHMenu(); UI.sel = null; const x = inst(iid); if (!x || x.z !== 'hand') return; const sid = iid.split('-')[0], d = def(x), cost = costOf(sid, d, iid); if (readyRes(sid).length < cost) return toast(`You need ${cost} ready resources`); return act(() => playCard(iid, cost)); }
     case 'counter': return act(() => takeCounter(v, el.dataset.k));
     case 'endturn': return act(() => endTurn(v));
     case 'pass': return act(() => passFinal(v));
-    case 'rgdraw': return act(() => regroupDraw(v));
-    case 'rgres': { const pick = (UI.rsel || []).filter(i => inst(i)?.z === 'hand' && i.split('-')[0] === v).slice(0, 1); if (!pick.length) return toast('Click a card in your hand to pick it first'); UI.rsel = []; return act(() => { moveTo(pick[0], 'resource', { ex: false }); sp(v, { rgRes: GAME.meta.round }); log(`${seatName(v)} resources a card`); }); }
+    case 'rgdraw': if (GAME.meta.phase !== 'regroup' || GAME.seats[v]?.rgDraw === GAME.meta.round) return; return act(() => regroupDraw(v));
+    case 'rgres': { if (GAME.meta.phase !== 'regroup' || GAME.seats[v]?.rgDraw !== GAME.meta.round || GAME.seats[v]?.rgRes === GAME.meta.round) return toast('You can resource 1 card after drawing 2 in the regroup phase'); const pick = (UI.rsel || []).filter(i => inst(i)?.z === 'hand' && i.split('-')[0] === v).slice(0, 1); if (!pick.length) return toast('Click a card in your hand to pick it first'); UI.rsel = []; return act(() => { moveTo(pick[0], 'resource', { ex: false }); sp(v, { rgRes: GAME.meta.round }); log(`${seatName(v)} resources a card`); }); }
     case 'rgready': { const st = GAME.seats[v], pick = (UI.rsel || []).filter(i => inst(i)?.z === 'hand' && i.split('-')[0] === v).slice(0, 1); UI.rsel = []; return act(() => { if (st.rgDraw !== GAME.meta.round) regroupDraw(v); if (pick.length && st.rgRes !== GAME.meta.round) { moveTo(pick[0], 'resource', { ex: false }); sp(v, { rgRes: GAME.meta.round }); log(`${seatName(v)} resources a card`); } regroupReady(v); }); }
     case 'nextround': return act(() => startRound());
     case 'tokens': return tokenModal();
@@ -4988,18 +5006,19 @@ async function handle(a, el, e) {
     }
     // modal actions
     case 'm-show': UI.sel = el.dataset.i; mclose(); return schedule();
-    case 'm-draw': act(() => { draw(el.dataset.s, 1); log(`${seatName(el.dataset.s)} draws 1`); }); return mclose();
-    case 'm-drawn': { const n = +$('#nn').value || 1; act(() => { draw(el.dataset.s, n); log(`${seatName(el.dataset.s)} draws ${n}`); }); return mclose(); }
+    case 'm-draw': { const why = drawBlock(el.dataset.s); if (why) { toast(why); return mclose(); } } act(() => { draw(el.dataset.s, 1); log(`${seatName(el.dataset.s)} draws 1`); }); return mclose();
+    case 'm-drawn': { { const why = drawBlock(el.dataset.s); if (why) { toast(why); return mclose(); } } const n = +$('#nn').value || 1; act(() => { draw(el.dataset.s, n); log(`${seatName(el.dataset.s)} draws ${n}`); }); return mclose(); }
     case 'm-look': { const sid = el.dataset.s, n = +$('#nn').value || 3; log(`${seatName(sid)} looks at the top ${n} cards`); return listModal(`Top ${n} of your deck`, sid, (GAME.seats[sid].deck || []).slice(0, n), PILE_ACTS); }
     case 'm-search': { const sid = el.dataset.s; log(`${seatName(sid)} searches their deck`); return listModal('Search your deck', sid, [...(GAME.seats[sid].deck || [])].sort((x, y) => def(inst(x)).n.localeCompare(def(inst(y)).n)), PILE_ACTS, 'Shuffle afterwards if the card says so.'); }
     case 'm-shuffle': act(() => { sp(el.dataset.s, { deck: shuffle([...(GAME.seats[el.dataset.s].deck || [])]) }); log(`${seatName(el.dataset.s)} shuffles their deck`); }); return mclose();
     case 'm-mill': { const sid = el.dataset.s, t = (GAME.seats[sid].deck || [])[0]; if (t) act(() => { moveTo(t, 'discard'); log(`${seatName(sid)} discards ${cname(t)} from the top of their deck`); }); return mclose(); }
-    case 'm-restop': { const sid = el.dataset.s, t = (GAME.seats[sid].deck || [])[0]; if (t) act(() => { moveTo(t, 'resource'); log(`${seatName(sid)} resources the top card of their deck`); }); return mclose(); }
+    case 'm-restop': { { const why = resBlock(el.dataset.s, 'deck'); if (why) { toast(why); return mclose(); } } const sid = el.dataset.s, t = (GAME.seats[sid].deck || [])[0]; if (t) act(() => { moveTo(t, 'resource'); log(`${seatName(sid)} resources the top card of their deck`); }); return mclose(); }
     case 'm-planbot': act(() => { moveTo(el.dataset.i, 'deck', { bottom: true }); log(`${seatName(el.dataset.i.split('-')[0])} puts a card on the bottom of their deck`); }); return mclose();
     case 'm-hand': case 'm-ground': case 'm-space': case 'm-resource': case 'm-discard': case 'm-top': case 'm-bottom': case 'm-exh': {
       const i = el.dataset.i, z = a.slice(2), n = cname(i), sid = i.split('-')[0], from = inst(i).z;
       { const why = arenaBlock(i, z); if (why) return toast(why); }
-      act(() => { if (z === 'exh') setCard(i, { ex: !inst(i).ex }); else if (z === 'top' || z === 'bottom') moveTo(i, 'deck', { bottom: z === 'bottom' }); else moveTo(i, z, { ex: z === 'resource' ? false : undefined }); if (z !== 'exh') log(`${seatName(sid)}: ${from === 'deck' && (z === 'hand' || z === 'top' || z === 'bottom' || z === 'resource') ? 'a card' : n} ${from} → ${z}`); });
+      if (z === 'resource') { const why = resBlock(sid, from); if (why) return toast(why); }
+      act(() => { if (z === 'resource') resNote(sid, from); if (z === 'exh') setCard(i, { ex: !inst(i).ex }); else if (z === 'top' || z === 'bottom') moveTo(i, 'deck', { bottom: z === 'bottom' }); else moveTo(i, z, { ex: z === 'resource' ? false : undefined }); if (z !== 'exh') log(`${seatName(sid)}: ${from === 'deck' && (z === 'hand' || z === 'top' || z === 'bottom' || z === 'resource') ? 'a card' : n} ${from} → ${z}`); });
       el.closest('.it')?.remove(); return;
     }
     case 'm-resplay': { const i = el.dataset.i, m = el.dataset.m; mclose(); return act(() => playFromRes(i, m)); }
@@ -5064,7 +5083,8 @@ document.addEventListener('drop', e => {
   }
   const z = e.target.closest('[data-drop]'); if (!z) return; const zone = z.dataset.drop, seat = z.dataset.seat; const n = cname(iid), from = x.z;
   { const why = arenaBlock(iid, zone); if (why) { toast(why); return schedule(); } }
-  act(() => {
+  if (zone === 'resource' && from !== 'resource') { const why = resBlock(owner, from); if (why) { toast(why); return schedule(); } }
+  act(() => { if (zone === 'resource' && from !== 'resource') resNote(owner, from);
     if (zone === 'ground' || zone === 'space') { if (x.z === 'leader') return deployLeader(iid); moveTo(iid, zone, { ctrl: seat, ex: ['ground', 'space'].includes(from) ? x.ex : from === 'hand' }); }
     else if (zone === 'deck') moveTo(iid, 'deck'); else moveTo(iid, zone);
     const hid = (from === 'hand' && zone === 'resource') || (from === 'deck'); log(`${seatName(owner)}: ${hid ? 'a card' : n} ${from} → ${zone === 'deck' ? 'top of deck' : zone}${seat !== owner && ['ground', 'space'].includes(zone) ? ' (' + seatName(seat) + ' controls it)' : ''}`);
