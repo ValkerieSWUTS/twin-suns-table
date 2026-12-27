@@ -22,4 +22,9 @@ PUT('s0','s0-a',BM,'ground'); PUT('s1','s1-a',WA,'ground',{ex:true}); act('s0',n
 ok(!(X('s0-a').adv>0),'Diplomatic Pageantry: no tokens without an enemy unit to exhaust',X('s0-a')); await clr();
 // nothing to do: the prompt closes by itself
 PUT('s0','s0-a',BM,'ground'); act('s0','s0-a','Test','When Played','Heal 2 damage from a unit.'); await W(700); ok(!T.pendingTrigs().length,'healing with nothing damaged does not hold the turn up',TR()); await clr();
+// Asajj Ventress: Raid counts as Restore, or Restore as Raid, for this attack
+for (const [dir,n,dmg,heal] of [['Raid with Restore','Cantina Braggart',0,2],['Restore with Raid','Chandrilan Sponsor',4,0]]) { PUT('s0','s0-a',F(n),'ground',{wk:0,adv:0,atk:null,akw:null}); T.setCard(B1,{d:0}); T.setCard(B0,{d:5}); act('s0',null,'Asajj Ventress','Action','Attack with a unit. For this attack, replace '+dir+'.'); await W(900); for(let q=0;q<4&&!X('s0-a').atk;q++){ const t=T.pendingTrigs()[0]; if(t){ const e=T.trigFx(t); T.clearTrig(t.id); T.applyFx2('s0',e,'s0-a',t.n,t.src); } await W(600); if(!X('s0-a').atk) { T.startAttack('s0-a',B1); await W(900);} } await W(900); ok(X(B1).d===dmg&&X(B0).d===5-heal,'Asajj Ventress: '+dir,[X(B1).d,X(B0).d,LOG(8)]); await clr(); }
+// comp rules: an attacker defeated by combat damage still gets its "When Attack Ends" ability
+PUT('s0','s0-a',F('Rukh',"Thrawn's Assassin"),'ground',{wk:0,adv:0,atk:null,akw:null,sh:0,d:0}); PUT('s1','s1-b',F('Krayt Dragon'),'ground'); T.startAttack('s0-a','s1-b'); await W(1800);
+ok(X('s0-a').z==='discard'&&X('s1-b').z==='discard','Rukh defeats the defender even when he is defeated',[X('s0-a').z,X('s1-b').z,TR(),LOG(6)]); await clr();
 return out.join('\n');
