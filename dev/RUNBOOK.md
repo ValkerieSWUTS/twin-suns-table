@@ -85,7 +85,7 @@ bash /home/user/twin-suns-table/dev/bots.sh bYYYYMM        # 24 bot games: want 
 2. Bump `?v=` on app.js and style.css in `index.html` (browsers cache them).
 3. Commit and push to main. GitHub Pages deploys https://valkerieswuts.github.io/twin-suns-table/.
 4. Republish the claude.ai artifact "Twin Suns Table" (slug 63f828e7-d621-4fe9-b49f-f7089fb3b06a) with the
-   same files, using publish_files with mode replace (index.html, app.js, style.css, cards.json, art.json,
+   same files, using publish_files with mode replace (index.html, app.js, style.css, back.svg, cards.json, art.json,
    printings.json, samples.json, peerjs.min.js, fonts/, sp/). An artifact version holds at most 512 files.
 5. Check the live site: `curl -s https://raw.githubusercontent.com/ValkerieSWUTS/twin-suns-table/main/index.html | grep '?v='`
    and the Pages build (`gh api repos/ValkerieSWUTS/twin-suns-table/pages/builds/latest`).

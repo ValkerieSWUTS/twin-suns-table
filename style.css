@@ -340,3 +340,15 @@ body.calm .cd{transition:none}
 button.danger{border-color:var(--red,#d9534f);color:var(--red,#ff8a80)}button.danger:hover{background:rgba(217,83,79,.15)}
 /* ⟡ unique symbol */
 .uq { color: var(--amber, #e8b44a); font-weight: 700; padding: 0 1px; }
+/* card back on the deck, the resources and every face-down card; the counts sit at the bottom, clear of the picture */
+.pile:not(.disc),.res,.cd.back{background:#0a1c26 url(back.svg?v=1) center/100% 100% no-repeat}
+.pile:not(.disc){place-items:end center;padding:4px}
+.pile:not(.disc)>span{color:#fff;padding:2px 8px;border-radius:8px;background:rgba(8,16,24,.86);white-space:nowrap}
+.pile:not(.disc) b{display:inline;font-size:17px;margin-right:5px}
+.res{display:grid;grid-template-columns:auto auto;align-content:end;justify-content:center;align-items:baseline;gap:0;padding:4px;white-space:nowrap}
+.res>*{color:#fff}
+.res>.muted,.res>b{background:rgba(8,16,24,.86);font-size:12px;line-height:1.5;padding:0 6px}
+.res>.muted:first-child{grid-column:1/-1;border-radius:8px 8px 0 0}
+.res>b{font-size:16px;line-height:1.3;padding-right:0;border-radius:0 0 0 8px;align-self:stretch}
+.res>b+.muted{border-radius:0 0 8px 0;padding-left:4px;align-self:stretch;line-height:1.8}
+.res .resplayable{grid-column:1/-1}
