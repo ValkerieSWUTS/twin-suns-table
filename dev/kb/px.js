@@ -1,0 +1,3 @@
+// parse arbitrary bodies: node px.js "text" ...
+const {chromium}=require('playwright');(async()=>{const b=await chromium.launch();const p=await b.newPage();await p.goto('http://127.0.0.1:8123/');await p.waitForFunction(()=>window.__ts);
+for(const t of process.argv.slice(2)){const r=await p.evaluate(t=>{const f=window.__ts.readFx||window.__ts.fx;const o=[];let b=t,n=0;while(b&&n++<6){let r;try{r=window.__ts.readFx(b)}catch(e){o.push('ERR '+e);break}if(!r){o.push('UNREAD:'+b);break}const {rest,txt,...x}=r;o.push(JSON.stringify(x));b=(rest||'').replace(/^[\s.]+/,'').trim()}return o.join('\n   ')},t);console.log('>',t,'\n  ',r)}await b.close()})()

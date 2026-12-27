@@ -352,3 +352,5 @@ button.danger{border-color:var(--red,#d9534f);color:var(--red,#ff8a80)}button.da
 .res>b{font-size:16px;line-height:1.3;padding-right:0;border-radius:0 0 0 8px;align-self:stretch}
 .res>b+.muted{border-radius:0 0 8px 0;padding-left:4px;align-self:stretch;line-height:1.8}
 .res .resplayable{grid-column:1/-1}
+.bd.av{background:#2f9e6e;right:3px;top:78px}.bd.wk{background:#7a4fb5;right:3px;top:96px}
+.bd.glow-trig{outline:2px solid var(--amber);outline-offset:1px;cursor:pointer}
