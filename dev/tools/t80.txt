@@ -46,7 +46,7 @@ reset(); const tm=B('1558034495'); PUT('s0','s0-tm'+id,tm,'discard'); T.fire([{s
 const lp=Object.entries(T.GAME.meta.lplay||{}).find(([,q])=>q.card==='s0-tm'+id); ok('Tireless Magnaguard: playable from discard for free', !!lp && lp[1].free===true && lp[1].wk===2, {lp,log:LOG(3)});
 
 // 15 the fix list still matches the card text (warns otherwise)
-ok('Every card fix still matches its card', T.CARD_FIX.every(f=>{ const c=T.def({c:f.id}); return c && (c.txd||'').includes(f.from) && !c.tx.includes(f.from); }), T.CARD_FIX.filter(f=>{ const c=T.def({c:f.id}); return !(c && (c.txd||'').includes(f.from)); }).map(f=>f.n));
+ok('Every card fix still matches its card', T.CARD_FIX.every(f=>{ const c=T.def({c:f.id,flp:f.b}); return c && (c.txd||'').includes(f.from) && !c.tx.includes(f.from); }), T.CARD_FIX.filter(f=>{ const c=T.def({c:f.id,flp:f.b}); return !(c && (c.txd||'').includes(f.from)); }).map(f=>f.n));
 // 16 Seventh Sister: "a ground unit that opponent controls" means the player whose base was hit
 reset(); const ss=N('Seventh Sister','Implacable Inquisitor'); PUT('s0','s0-ss'+id,ss,'ground'); PUT('s1','s1-o'+id,V('Ground'),'ground'); const e7=T.readFx("You may deal 3 damage to a ground unit that opponent controls."); T.mp({patk:null,lastpa:{a:'s0-ss'+id,t:T.baseOf('s1'),bo:'s1',cdb:1}});
 const tg7=T.fxTargets(e7,'s0','s0-ss'+id); ok('Seventh Sister: only units of the player whose base was hit', !!(e7&&e7.flt&&e7.flt.thatOpp) && tg7.length>0 && tg7.every(i=>i.startsWith('s1-')), {e7,tg7});

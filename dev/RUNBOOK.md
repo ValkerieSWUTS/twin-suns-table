@@ -102,4 +102,6 @@ bash /home/user/twin-suns-table/dev/bots.sh bYYYYMM        # 24 bot games: want 
 - Play-test baseline (2026-12-25, after the Force Table follow-up): see the latest counts in the release commit message.
   Known test-only results: Palpatine "Playing Both Sides" (no unit side to place), and abilities that need an
   "it" from an earlier step (Quinlan Vos, Tactical Droid Commander, Tobias Beckett, Lux Bonteri, Sloane).
-
+- The official feed lists each aspect once, so cards with 2 of the same icon come without the second one. Aspect penalties count
+  icons (comp rules 8.1), so update_cards.py takes the list for new cards from SWUDB; anything it can't find is listed under
+  "Problems". t83 checks the cost of every card against 6 sets of leaders and base, and every way of playing a card.

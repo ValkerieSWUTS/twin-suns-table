@@ -208,6 +208,16 @@ def fixu(new, ref):
     it = iter(b)
     return ICONRX.sub(lambda m: '{unique}' if next(it) == 'unique' else m.group(0), new)
 
+def sw_aspects(o):
+    """The official feed lists each aspect once, so a card with 2 of the same icon (Protector: Vigilance, Vigilance) looks like it
+    has 1. Aspect penalties count icons (comp rules 8.1), so take the list from SWUDB. Returns None when SWUDB lacks the card."""
+    n = str(o.get('num')); tries = ['%03d' % int(n), '%02d' % int(n)] if n.isdigit() else [n]   # TS26 uses 2 digits
+    for t in tries:
+        try: d = getj(SW + '/api/card/getPrintingInfo', {'expansionAbbreviation': o['set'], 'cardNumber': t})
+        except urllib.error.HTTPError: continue
+        if (d.get('cardName') or '').strip().lower() == (o.get('n') or '').strip().lower(): return [ASP[a] for a in d.get('aspects') or [] if a in ASP]
+    return None
+
 def key(c): return (str(c.get('n') or '').strip().lower(), str(c.get('s') or '').strip().lower(), (c.get('t') or '').split(' ')[0])
 
 def main():
@@ -241,6 +251,7 @@ def main():
             if prev is not None and prev.get('pv') and not o.get('pv'):
                 # a preview card is now official: take the official record, keep hand fields
                 keep = {k: prev[k] for k in ('up',) if k in prev and 'up' not in o}
+                if set(prev.get('as') or []) >= set(o.get('as') or []): keep['as'] = prev.get('as') or []
                 o.update(keep); rep['replaced_preview'].append({'old': prev['id'], 'new': o['id'], 'n': o['n'], 's': o.get('s', '')})
                 cards[cards.index(prev)] = o; by_id[o['id']] = o; continue
             if prev is not None: continue                       # same card under another printing id
@@ -250,6 +261,7 @@ def main():
         U = lambda v: v.replace('{unique}', '{cunning}') if isinstance(v, str) else v   # the official feed draws unique as {cunning}; cards.json has the fix
         for f in ('tx', 'ax', 'c', 'p', 'h', 'tr', 'kw', 'as', 'ar', 'ts', 'u'):
             if f in ('p', 'h') and old.get(f) is None and o.get(f) is None: continue
+            if f == 'as' and ((old.get('b') or {}).get('as') or set(old.get('as') or []) >= set(o.get('as') or [])): continue   # keep double icons, icons the feed lacks (Gungan Battle Wagon) and flip leaders (Palpatine)
             if U(old.get(f) or None) != U(o.get(f) or None): ch[f] = [old.get(f), fixu(o.get(f), old.get(f))]
         if o.get('b') and old.get('b') and U(o['b'].get('tx') or '') != U(old['b'].get('tx') or ''): ch['b.tx'] = [old['b'].get('tx'), fixu(o['b'].get('tx'), old['b'].get('tx'))]
         if ch:
@@ -261,6 +273,11 @@ def main():
 
     # new official cards: upgrade stat bonuses and the unique icon, from SWUDB
     for o in new_cards:
+        try:
+            a = sw_aspects(o)
+            if a is None: rep['errors'].append('no SWUDB aspects for %s (check for double aspect icons by hand)' % o['n'])
+            elif a: o['as'] = a
+        except Exception as e: rep['errors'].append('swudb aspects %s: %s (check for double aspect icons by hand)' % (o['n'], e))
         up = o.get('t') == 'Upgrade' or 'Piloting' in (o.get('tx') or '') + (o.get('ax') or '')
         cun = '{cunning}' in (o.get('tx') or '') + ((o.get('b') or {}).get('tx') or '')
         if not (up or cun): continue
