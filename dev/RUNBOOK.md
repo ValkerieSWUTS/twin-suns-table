@@ -71,7 +71,15 @@ cd /root/tools && node passives.js      # lists always-on lines that no reader m
    Lines on the list are either deck rules or handled elsewhere; compare with the last run and look at new ones.
    Always-on text is read by the `pv*` functions in app.js (`PVI`, `pvParse`, `pvAtkWhy`, `pvCombat`); t82 checks them.
 
+5. Check outcomes with Karabast's own card tests (about a minute per run; see `dev/kb/README.md`). Run them before and after a
+   change to the engine and compare with `cmp.py`. The release of 2026-12-28 passes 6,350 or so of 8,643; the rest are listed
+   there as test wording, premier rules, or cards still open.
+
 ## 4. Test
+
+Test scripts step through prompts by hand, so `h.js` sets `__ts.hold = true`, which stops prompts with one possible answer from
+settling themselves. A test of real play sets `T.hold = false` (see t84).
+
 
 ```bash
 bash /home/user/twin-suns-table/dev/test.sh                # all regression tests, "TOTAL N of N passed"

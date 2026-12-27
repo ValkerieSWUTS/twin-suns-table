@@ -53,7 +53,7 @@ const sen0=T.hasKw(T.def(T.GAME.seats.s0.cards['s0-q1']),'Sentinel'); PUT('s0','
 const sen1=T.hasKw(T.def(T.GAME.seats.s0.cards['s0-q1']),'Sentinel'); out.push(ok(sen1,'Raddus Sentinel with another Resistance card (before '+sen0+')'));
 PUT('s1','s1-e1',V('Space'),'space'); const pw=T.stats('s0-q1').p; T.defeat('s0-q1'); await W(600);
 out.push(ok(TR().some(t=>/power/i.test(t)),'When Defeated trigger: '+TR()));
-document.querySelector('[data-act=trig-pick]')?.click(); await W(150); document.querySelector('[data-i="s1-e1"]')?.click(); await W(400);
+document.querySelector('[data-act=trig-one]')?.click(); await W(550);
 out.push(ok(T.GAME.seats.s1.cards['s1-e1'].d===Math.min(pw,8)||T.GAME.seats.s1.cards['s1-e1'].z==='discard','damage = last power '+pw+': '+T.GAME.seats.s1.cards['s1-e1'].d+' '+T.GAME.seats.s1.cards['s1-e1'].z));
 return out.concat(LOG(4));`,
 // 7 Tactical Heavy Bomber: defender assigns, base hit draws

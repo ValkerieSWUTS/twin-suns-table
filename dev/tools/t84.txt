@@ -1,0 +1,25 @@
+const out=[]; const ok=(c,m,x)=>out.push((c?'ok ':'FAIL ')+m+(c?'':' '+JSON.stringify(x??null))); const X=i=>T.inst(i);
+const BM=F('Battlefield Marine'), WA=F('Wampa'); const B0=T.zoneList('s0','base')[0], B1=T.zoneList('s1','base')[0]; T.GAME.meta.seats.s1.bot=0;
+const clr=async()=>{ for(const t of T.pendingTrigs()) T.clearTrig(t.id); if(T.GAME.meta.cpick) T.mp({cpick:null}); CLR(); await W(120); };
+const act=(s,src,n,lab,body)=>T.fire([{src,n,lab,body}],s);
+T.hold=false; // prompts with one possible answer settle themselves, as in a real game
+// Weakness tokens
+PUT('s0','s0-a',BM,'ground'); T.setCard('s0-a',{wk:1}); ok(T.stats('s0-a').p===2&&T.stats('s0-a').rem===2,'a Weakness token gives -1/-1',T.stats('s0-a'));
+// upgrades with a printed stat bonus
+for(const [n,p,h] of [['Resilient',0,3],["Rex's DC-17s",3,2],['Inspiring Mentor',1,1],['Academy Training',2,2],['Devotion',1,1],["Infiltrator's Skill",1,1],['Hotshot DL-44 Blaster',2,0],['Hold-Out Blaster',1,0]]) { const u=C.find(c=>c.n===n); ok(u&&u.up&&u.up[0]===p&&u.up[1]===h,n+' has +'+p+'/+'+h,u&&u.up); }
+await clr();
+// corrected card texts
+ok(/2 or more friendly units were defeated/.test(F('Nute Gunray','Vindictive Viceroy').tx),'Nute Gunray leader text');
+ok(/that player draws a card/.test(F('Bazine Netal').tx),'Bazine Netal text');
+// a base attack is not "the defending unit was defeated"
+PUT('s0','s0-a',BM,'ground',{wk:0}); PUT('s0','s0-c',F('Cassian Andor','Everything For the Rebellion'),'ground'); T.setCard(B1,{d:0}); T.startAttack('s0-a',B1); await W(1400);
+ok(X(B1).d===3&&!T.pendingTrigs().length,'Cassian Andor: nothing after an attack on a base',[X(B1).d,TR()]); await clr();
+// Resupply enters the resources exhausted
+PUT('s0','s0-rs',F('Resupply'),'hand'); RES('s0',5); T.mp({active:'s0',acted:null}); T.playMoves; act('s0','s0-rs','Resupply','Event',F('Resupply').tx); await W(700);
+ok(X('s0-rs').z==='resource'&&X('s0-rs').ex,'Resupply becomes an exhausted resource',X('s0-rs')); await clr();
+// Diplomatic Pageantry with no ready enemy unit
+PUT('s0','s0-a',BM,'ground'); PUT('s1','s1-a',WA,'ground',{ex:true}); act('s0',null,'Diplomatic Pageantry','Event',F('Diplomatic Pageantry').tx); await W(600); if(T.GAME.meta.cpick) { const p=T.GAME.meta.cpick; T.cpDone&&T.cpDone(['s0-a']); await W(400); }
+ok(!(X('s0-a').adv>0),'Diplomatic Pageantry: no tokens without an enemy unit to exhaust',X('s0-a')); await clr();
+// nothing to do: the prompt closes by itself
+PUT('s0','s0-a',BM,'ground'); act('s0','s0-a','Test','When Played','Heal 2 damage from a unit.'); await W(700); ok(!T.pendingTrigs().length,'healing with nothing damaged does not hold the turn up',TR()); await clr();
+return out.join('\n');

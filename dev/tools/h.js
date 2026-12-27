@@ -3,7 +3,7 @@ const { chromium } = require('playwright-core');
 (async () => { const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] }); const p = await b.newPage({ viewport: { width: 1500, height: 1000 } }); const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.dismiss()); p.on('console', m => { if (m.type() === 'warning' || m.type() === 'error') errs.push('console: ' + m.text()); });
   await p.goto((process.env.TSURL || 'http://127.0.0.1:8123') + '/index.html#solo'); await p.waitForSelector('#sdeck'); await p.waitForTimeout(500);
   await p.selectOption('#sn', process.env.N || '1'); await p.selectOption('#sai', 'normal'); await p.click('[data-act=solo]'); await p.waitForTimeout(1500);
-  await p.evaluate(() => { const T = window.__ts, C = T.CARDS; window.T = T; window.C = C; window.F = (n, s) => C.find(c => c.n === n && (!s || c.s === s));
+  await p.evaluate(() => { const T = window.__ts, C = T.CARDS; T.hold = true; window.T = T; window.C = C; window.F = (n, s) => C.find(c => c.n === n && (!s || c.s === s));
     window.W = ms => new Promise(r => setTimeout(r, ms));
     window.CLR = () => { for (const s of Object.keys(T.GAME.seats)) { const old = {}; for (const i in T.GAME.seats[s].cards) if (!['base', 'leader'].includes(T.GAME.seats[s].cards[i].z)) old[i] = { z: 'gone' }; T.sp(s, { cards: old, deck: [] }); } T.mp({ phase: 'action', round: 1, active: 's0', status: 'playing', acted: null, disc: null, dph: null, trig: null, patk: null, ann: null }); };
     window.PUT = (s, id, c, z, extra = {}) => { T.sp(s, { cards: { [id]: { c: c.id, z, k: T.nk(), ex: false, d: 0, ...extra } } }); return id; };

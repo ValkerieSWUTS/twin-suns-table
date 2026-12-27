@@ -4,7 +4,7 @@ PUT('s0','s0-bz',BZ,'hand'); PUT('s0','s0-cu',cun,'hand'); PUT('s0','s0-vi',vig,
 const ids=T.altDiscIds('s0','s0-bz'); out.push(ok(ids.length===1&&ids[0]==='s0-cu','Bamboozle: only Cunning cards can be discarded instead'));
 const r0=T.readyRes('s0').length; T.altDiscPlay('s0-bz','s0-cu'); await W(300);
 out.push(ok(T.inst('s0-cu').z==='discard'&&T.inst('s0-bz').z==='discard'&&T.readyRes('s0').length===r0,'Bamboozle: discard paid, no resources spent'));
-const tr=T.pendingTrigs().find(t=>/Exhaust a unit/.test(t.body)); if(tr){T.applyFx2(tr.s,T.trigFx(tr),'s1-t',tr.n,tr.src); T.clearTrig(tr.id);} await W(300);
+const tr=T.pendingTrigs().find(t=>/Exhaust a unit/.test(t.body)); for(let q=0,t1=tr;t1&&q<3;q++){T.applyFx2(t1.s,T.trigFx(t1),'s1-t',t1.n,t1.src); T.clearTrig(t1.id); await W(200); t1=T.pendingTrigs().find(t=>/^Exhaust a unit/.test(t.body));} await W(300);
 out.push(ok(T.inst('s1-t').ex&&T.inst('s1-u').z==='hand','Bamboozle: exhausts and returns upgrades'));
 RES('s1',0); PUT('s1','s1-bz',BZ,'hand'); PUT('s1','s1-cu',cun,'hand'); PUT('s0','s0-w',F('Wampa'),'ground'); const mv=[]; T.playMoves(mv,'s1','s1-bz',T.costOf('s1',BZ,'s1-bz'),0,'hard');
 out.push(ok(mv.some(m=>m.kind==='event'&&m.cost===0&&m.altd==='s1-cu'),'Bamboozle: bot with no resources plans the discard'));
