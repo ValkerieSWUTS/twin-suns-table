@@ -1,0 +1,14 @@
+// lists always-on ability lines that no reader in app.js matches (run by passives.js; new cards should not add lines here)
+const src = await (await fetch('app.js?x=' + Date.now())).text(); const rx = [];
+for (const m of src.matchAll(/\/\^(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^\/\\\n\[])+\/([gimsu]*)/g)) { const s = m[0]; if (s.length < 30) continue; const i = s.lastIndexOf('/'); try { rx.push(new RegExp(s.slice(1, i), s.slice(i + 1).replace('g', ''))); } catch { } }
+const dummy = ['This unit frobs the gizmo', 'While you frob, this unit gizmos', 'While frobbing a gizmo, it frobs', 'Each friendly unit frobs', 'Attached unit frobs', 'Attached unit gains: frob', 'If this unit would frob, gizmo instead', 'The first unit you play frobs', 'Friendly units frob', 'You may frob a gizmo', 'Ignore the frob', 'Enemy units frob'];
+for (let i = rx.length - 1; i >= 0; i--) if (dummy.some(d => rx[i].test(d))) rx.splice(i, 1);
+const KW = /^(?:\W*(?:Ambush|Grit|Hidden|Overwhelm|Raid|Restore|Saboteur|Sentinel|Shielded|Support|Exploit|Fortify|Coordinate|Plot|Bolster|Piloting|Smuggle)\b[ \d,.and]*)+(?:\[.*)?$/; const out = [], unk = {}; let n = 0; const seen = new Set();
+CLR(); PUT('s0', 's0-z1', V('Ground'), 'ground'); PUT('s0', 's0-z2', V('Ground'), 'ground');
+for (const c of T.CARDS) { if (c.t === 'Event') continue; for (const [side, tx] of [['', c.tx], ['b', c.b && c.b.tx], ['ax', c.ax]]) { if (!tx) continue;
+  const t2 = String(tx).replace(/(^|\n)\s*Coordinate\s*[—–-]\s*/g, '$1').replace(/Attached unit is a leader unit\. ?/g, ''); const p = T.pvParse(t2);
+  for (const l of [...p.own, ...p.grants.map(g => g.t)]) { if (KW.test(l) || seen.has(l)) continue; seen.add(l); n++;
+    const w = l.match(/^While (.+?), /); if (w && !/attack|defend|playing|paying/.test(w[1])) { const cond = w[1]; const [, u] = T.woUnk(() => T.whileOk(cond, 's0', 's0-z1')); if (u) (unk[cond] ||= []).push(c.n); }
+    const g = T.pvGroup(l, 'stat') || T.pvGroup(l, 'gain'); if (g) { continue; }
+    if (rx.some(r => { r.lastIndex = 0; return r.test(l); })) continue; out.push(`${c.n}${c.s ? ', ' + c.s : ''} [${c.t}${side}] ${l}`); } } }
+return `${n} different always-on lines, ${out.length} not read\n` + out.join('\n') + '\nUNKNOWN CONDITIONS ' + JSON.stringify(unk);

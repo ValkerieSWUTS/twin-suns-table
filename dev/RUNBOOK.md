@@ -62,6 +62,15 @@ python3 /root/pt/show.py silent                      # also: logged-nochange, no
    it rewrites, and the wording or `card fix: <name>` handler in `CFIX` that replaces it), with a check in t80.
    Lasting effects all end through `lastOn` / `cantReady` (phase, round, attack, source, permanent); t81 checks them.
 
+5. Check the always-on lines, which the audit above does not cover (it reads triggers, actions and events only):
+
+```bash
+cd /root/tools && node passives.js      # lists always-on lines that no reader matches
+```
+
+   Lines on the list are either deck rules or handled elsewhere; compare with the last run and look at new ones.
+   Always-on text is read by the `pv*` functions in app.js (`PVI`, `pvParse`, `pvAtkWhy`, `pvCombat`); t82 checks them.
+
 ## 4. Test
 
 ```bash
