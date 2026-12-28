@@ -1,0 +1,12 @@
+const { chromium } = require('/root/tools/node_modules/playwright-core');
+(async () => { const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] }); const p = await b.newPage(); p.on('pageerror', e => console.log('ERR', e.message)); await p.route('**/app.js*', async r => { const x = await r.fetch(); r.fulfill({ response: x, body: (await x.text()).replace('window.__ts = {', 'window.parseDeck = parseDeck; window.findCard = findCard; window.BY = BY; window.__ts = {') }); }); await p.goto('http://127.0.0.1:8123/index.html#decks'); await p.waitForFunction(() => window.__ts);
+  console.log(await p.evaluate(async () => { const P = typeof parseDeck === 'function' ? parseDeck : __ts.parseDeck; if (!P) return 'no parse';
+    const r = {}; const all = Object.values(BY).filter(c => c.set && c.num);
+    // every card by "Name | Subtitle" and "Name, Subtitle" and by SET_NUM
+    let bad = [], bad2 = [], bad3 = []; const t = {};
+    for (const c of Object.values(BY)) { if (/token/i.test(c.t || '')) continue; const nm = c.s ? `${c.n} | ${c.s}` : c.n; (t[c.t] ||= []).push([c, nm]); }
+    for (const k in t) { const head = k === 'Leader' ? 'Leaders' : k === 'Base' ? 'Base' : 'Deck'; for (const [c, nm] of t[k]) { const f = findCard(nm, k === 'Leader' ? 'Leader' : k === 'Base' ? 'Base' : null); if (!f || (f.id !== c.id)) bad.push(`${nm}[${c.t}]→${f ? f.n + '|' + f.s + '[' + f.t + ']' : '-'}`); } }
+    r.types = Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v.length])); r.badName = [bad.length, bad.slice(0, 15)];
+    const x = await P('Leaders\n1 | Luke Skywalker | Faithful Friend\n1 | Darth Vader | Dark Lord of the Sith\n\nBase\n1 | Echo Base\n\nDeck\n3 | Wampa\n1x Restock\n2 Battlefield Marine (SOR) 95\n1 Nonsense Card\n1 Restock [SOR_170]\n1 Luke Skywalker, Jedi Knight (SOR) 51\n\nSideboard\n1 | Restock'); r.txt = [x.leaders.map(i => BY[i].n), BY[x.base]?.n, x.cards.map(i => BY[i].n), x.missing];
+    const y = await P(JSON.stringify({ metadata: { name: 'T' }, leader: { id: 'SOR_005', count: 1 }, secondleader: { id: 'SOR_010', count: 1 }, base: { id: 'SOR_023', count: 1 }, deck: [{ id: 'SOR_095', count: 1 }, { id: 'LAW_100', count: 1 }], sideboard: [] })); r.json = [y.name, y.leaders.map(i => BY[i].n), BY[y.base]?.n, y.cards.map(i => BY[i].n), y.missing];
+    r.err = (await P('{bad')).missing; return JSON.stringify(r, null, 1); })); await b.close(); })();

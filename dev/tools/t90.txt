@@ -1,0 +1,14 @@
+const out=[]; const ok=(c,m,x)=>out.push((c?'ok ':'FAIL ')+m+(c?'':' '+JSON.stringify(x??null))); const X=i=>T.inst(i); T.AIS.paused=true; const nm=i=>(T.CARDS.find(c=>c.id===i)||{}).n;
+// ---- decklists written the way other sites write them ----
+const D=await T.parseDeck('Leaders\n1 | Luke Skywalker | Faithful Friend\n1 | Darth Vader | Dark Lord of the Sith\nBase\n1 | Echo Base\nDeck\n2 Battlefield Marine (SOR) 95\n1 Restock [SOR_170]\n1x Wampa\nSOR_095\nNonsense Card\nSideboard\n1 Restock');
+ok(D.leaders.length===2&&nm(D.base)==='Echo Base','leaders and base',D); ok(D.cards.map(nm).join()==='Battlefield Marine,Battlefield Marine,Restock,Wampa,Battlefield Marine','names with a set and number after them',D.cards.map(nm)); ok(D.missing.join()==='Nonsense Card','only the unknown card is reported',D.missing);
+// ---- the same card printed twice under two ids is one card ----
+const TW=T.CARDS.filter(c=>c.n==='Chewbacca'&&c.s==='Rrruuuurrr'); ok(TW.length===2,'Chewbacca has two printings with their own id',TW.length);
+const V=T.validate({leaders:D.leaders,base:D.base,cards:TW.map(c=>c.id)}); ok(V.e.some(e=>/Singleton.*Chewbacca/.test(e)),'two printings break the one-copy rule',V.e);
+T.mp({active:'s0',acted:null}); PUT('s0','s0-a',TW[0],'ground'); await W(80); PUT('s0','s0-b',TW[1],'hand'); await W(80); T.moveTo('s0-b','ground'); await W(500);
+ok(T.GAME.meta.cpick?.z?.cf==='uniq'||[X('s0-a').z,X('s0-b').z].includes('discard'),'the unique rule sees two printings as copies',[X('s0-a').z,X('s0-b').z,T.GAME.meta.cpick?.title]);
+// ---- "this phase" counters sit under the phase they belong to ----
+const ph=T.GAME.meta.ph||{}; ok(Object.keys(ph).filter(k=>ph[k]!=null).every(k=>typeof ph[k]==='object'&&!Array.isArray(ph[k])),'phase counters are kept per phase',Object.keys(ph));
+// ---- a playtest is saved in the browser ----
+await W(1500); ok(!!localStorage.getItem('ts-solo-game'),'the playtest is saved');
+return out;

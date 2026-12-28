@@ -1,0 +1,10 @@
+# Online table tests
+Real browsers around one table, with a local matchmaking server (npm `peer`) on 127.0.0.1:9000. The site takes `?peerhost=127.0.0.1&peerport=9000` on localhost.
+
+    mkdir -p /root/net && cp dev/net/* /root/net/ && cd /root/net && npm install
+    SECS=40 node run.js 4                       # 4 players play by themselves; every browser's table must match the host's ("DIFF … 0")
+    ST=./resilience.js node run.js 3            # a guest refreshes, the host refreshes, a copy is damaged on purpose; every line must say 0
+    node phone.js                               # phone and tablet: nothing wider than the screen, playtest comes back after a refresh (pictures in /tmp)
+    node decklists.js                           # finds every card by name; the two-printings list is expected
+
+`merge()` joins objects, so writing a whole new object under an old key leaves old entries in the other browsers. Put such data under a new key and set the old one to null.
