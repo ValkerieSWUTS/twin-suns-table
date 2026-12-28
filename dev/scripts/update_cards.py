@@ -118,6 +118,7 @@ def sw_text(t):
     if not t: return ''
     t = t.replace('\r', '')
     t = re.sub(r'\{p-epic-action\}[\s\S]*?\{/p\}', '', t)        # official text leaves the deploy line out
+    t = re.sub(r'<br\s*/?\s*>', '\n', t); t = re.sub(r'\{/?(?:strong|em|trait|keyword)\}', '', t)   # styling tags
     t = re.sub(r'\{li\}', '\n• ', t)
     t = re.sub(r'\{p-[a-z-]+\}', '', t)                         # {p-keyword-border-shaded} etc.
     t = re.sub(r'\{(?:power|hp):([+-]?\d+)\}', r'\1', t)            # {power:+2}/{hp:+0} -> +2/+0, {power:10} -> 10
@@ -220,6 +221,10 @@ def sw_aspects(o):
 
 def key(c): return (str(c.get('n') or '').strip().lower(), str(c.get('s') or '').strip().lower(), (c.get('t') or '').split(' ')[0])
 
+# values settled by hand where the official feed is wrong: { "<card id>:<field>": { "n": name, "value": ..., "why": ... } }; "b.tx" is a leader's back
+OVRF = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'overrides.json')
+OVR = json.load(open(OVRF, encoding='utf-8')) if os.path.exists(OVRF) else {}
+
 def main():
     cards = json.load(open(f'{B}/cards.json'))
     by_id = {c['id']: c for c in cards}
@@ -264,6 +269,8 @@ def main():
             if f == 'as' and ((old.get('b') or {}).get('as') or set(old.get('as') or []) >= set(o.get('as') or [])): continue   # keep double icons, icons the feed lacks (Gungan Battle Wagon) and flip leaders (Palpatine)
             if U(old.get(f) or None) != U(o.get(f) or None): ch[f] = [old.get(f), fixu(o.get(f), old.get(f))]
         if o.get('b') and old.get('b') and U(o['b'].get('tx') or '') != U(old['b'].get('tx') or ''): ch['b.tx'] = [old['b'].get('tx'), fixu(o['b'].get('tx'), old['b'].get('tx'))]
+        for f in list(ch):                                      # settled by hand against the card image: the feed can't undo it
+            if f"{o['id']}:{f}" in OVR: ch.pop(f)
         if ch:
             for f, (a, b2) in ch.items():
                 if f == 'b.tx': old['b']['tx'] = b2
@@ -313,6 +320,11 @@ def main():
         time.sleep(0.2)
     rep['unknown_icons'] = sorted(UNKNOWN)
 
+    for k, v in OVR.items():
+        i, f = k.split(':', 1); c = next((x for x in cards + new_cards if x['id'] == i), None)
+        if c is None: continue
+        if f.startswith('b.'): c.setdefault('b', {})[f[2:]] = v['value']
+        else: c[f] = v['value']
     cards += new_cards
     # art for new cards (w200 webp in img/)
     try:

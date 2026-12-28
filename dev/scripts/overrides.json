@@ -1,0 +1,32 @@
+{
+ "754286363:u": {
+  "n": "The Mandalorian's Rifle",
+  "value": true,
+  "why": "official feed differs from the printed card (checked 2026-12-28)"
+ },
+ "5830140660:tx": {
+  "n": "Bazine Netal, Spy for the First Order",
+  "value": "When Played: Look at an opponent's hand. You may discard 1 of those cards. If you do, that player draws a card.\nSmuggle [{cost_4}{cunning}{villainy}] (If this card is a resource, you may play it for its Smuggle cost. Replace it with the top card of your deck.)",
+  "why": "official feed differs from the printed card (checked 2026-12-28)"
+ },
+ "6064906790:tx": {
+  "n": "Nute Gunray, Vindictive Viceroy",
+  "value": "Action [{exhaust}]: If 2 or more friendly units were defeated this phase, create a Battle Droid token.",
+  "why": "official feed differs from the printed card (checked 2026-12-28)"
+ },
+ "6064906790:b.tx": {
+  "n": "Nute Gunray, Vindictive Viceroy",
+  "value": "On Attack: Create a Battle Droid token.",
+  "why": "official feed differs from the printed card (checked 2026-12-28)"
+ },
+ "7424360283:tx": {
+  "n": "Bo-Katan Kryze, Princess in Exile",
+  "value": "Action [{exhaust}]: If you attacked with a Mandalorian unit this phase, deal 1 damage to a unit.",
+  "why": "official feed differs from the printed card (checked 2026-12-28)"
+ },
+ "2168426335:ax": {
+  "n": "Grogu, Charming Companion",
+  "value": "When you play a{unique}unit that costs 4 or more: If this leader is ready, you may deploy him.",
+  "why": "official feed differs from the printed card (checked 2026-12-28)"
+ }
+}

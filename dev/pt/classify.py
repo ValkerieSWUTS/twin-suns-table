@@ -1,7 +1,7 @@
-import json,re,collections,sys
+import json,re,collections,sys,glob
 R=[]
-for f in ['o0','o1','o2']:
-  R+=json.loads(open(f'/root/pt/{f}.json').readline())
+for f in sorted(glob.glob('/root/pt/o?.json')):
+  R+=json.loads(open(f).readline())
 print(len(R))
 OKLOG=re.compile(r"Condition not met|nothing to choose|no good|nothing happens|no target|no .* to |isn't known|took nothing|defeats nothing|no legal|can't|cannot|declin|skipp|has no|none|not enough|no unit|no card|no enemy|no friendly|empty|doesn't|did not|no damaged|no upgrade",re.I)
 NOTAUTO=re.compile(r"not automated|by hand|Check by hand",re.I)

@@ -27,3 +27,5 @@ Han Solo Gamblin' Man 3, The Will of the Force 4, Lom Pyke 1, Chopper Metal Mena
 - `g.py before after max regex…` prints excerpts of app.js (its lines are very long); `pt.py` is the exact-match patch helper.
 - `rd.js "effect text"…` shows how the reader understands a text; `cs.js` lists "If X, Y" bodies whose Y it can't read.
 - `ev1.js 'JS using T'` evaluates an expression in a solo game page.
+- `mkdbg.sh` then `dbg2.sh FILTER index` runs one test with every click and open prompt printed.
+- Compare two builds only with the same `adapter.js`: changing the adapter changes the count by itself.

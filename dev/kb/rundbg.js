@@ -1,0 +1,11 @@
+// node run.js OUT.jsonl WORKER WORKERS [filter] [onlyIndex]
+const { chromium } = require('/root/tools/node_modules/playwright-core'); const fs = require('fs'), path = require('path'); const es = require('/root/kb/node_modules/esbuild');
+const ROOT = '/home/user/swu-karabast/forceteki/test/server/cards'; const [,, out, w = 0, nw = 1, filt = '', only] = process.argv;
+const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
+(async () => { let files = [...walk(ROOT), ...(filt && !filt.startsWith('@') && /Credit/.test(filt) ? [path.join(ROOT, '../gameSystems/CreditToken.spec.ts')] : [])].filter(f => /\.spec\.ts$/.test(f)).sort(); if (filt.startsWith('@')) { const l = new Set(fs.readFileSync(filt.slice(1), 'utf8').trim().split('\n')); files = files.filter(f => l.has(path.relative(ROOT, f))); } else if (filt) files = files.filter(f => new RegExp(filt).test(f)); files = files.filter((f, i) => i % +nw === +w);
+  const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] }); const ad = fs.readFileSync('/root/kb/adapter.dbg.js', 'utf8'); fs.writeFileSync(out, '');
+  const mk = async () => { const p = await b.newPage(); p.on('dialog', d => d.dismiss()); await p.goto((process.env.TSURL || 'http://127.0.0.1:8123') + '/index.html#solo'); await p.waitForSelector('#sdeck'); await p.waitForTimeout(500); await p.selectOption('#sn', '1'); await p.selectOption('#sai', 'off'); await p.click('[data-act=solo]'); await p.waitForTimeout(1000); await p.evaluate(ad); return p; };
+  let p = await mk(), n = 0; for (const f of files) { const rel = path.relative(ROOT, f); const code = es.transformSync(fs.readFileSync(f, 'utf8'), { loader: 'ts', format: 'cjs' }).code;
+    let r; try { r = await Promise.race([p.evaluate(([a, c, o, l]) => window.runKB(a, c, o, l), [rel, code, only != null ? +only : null, !!process.env.LOGS]), new Promise((_, j) => setTimeout(() => j(new Error('TIMEOUT')), 90000))]); } catch (e) { r = [{ file: rel, name: 'FILE', st: 'crash', msg: e.message.slice(0, 200) }]; try { await p.close(); } catch { } p = await mk(); }
+    for (const x of r) fs.appendFileSync(out, JSON.stringify(x) + '\n'); if (++n % 60 === 0) { await p.close(); p = await mk(); } }
+  await b.close(); process.exit(0); })();

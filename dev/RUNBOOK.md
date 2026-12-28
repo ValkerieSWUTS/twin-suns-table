@@ -34,11 +34,30 @@ python3 /root/scripts/add_sprites.py /root/build                     # art for t
   text and stat changes (errata) are applied and listed in the report.
 - New upgrades get `up:[power,hp]` from SWUDB. Check the report's "Problems" list and fix anything by hand.
 
+### Card data: compare with SWUDB
+
+```bash
+python3 /root/scripts/check_cards.py /root/build /root/upd --fix      # about 1 minute; result in /root/upd/data-check.md
+```
+
+The official feed has errors (wrong text, missing upgrade bonuses, one of two equal aspect icons), and so has SWUDB (mostly typing
+errors and old wordings). The check compares text, stats, aspects, traits, arena, unique and upgrade bonuses of every card. Missing values are
+filled in; every other difference is listed. Look at the card image (swudb.com/images/cards/SET/NNN.png, -back.png for a leader's back) and settle each one:
+
+- our side is wrong: correct `cards.json` and add the value to `dev/scripts/overrides.json`, so the next feed update can't undo it;
+- our side is right: `python3 /root/scripts/check_cards.py /root/build /root/upd --cache --accept <id:field> ...` stores it in `reviewed.json`.
+
+Copy both files back to `dev/scripts/` at release. A clean result is "0 differences to look at".
+
 ## 3. Automate the new cards' abilities
 
 ```bash
 bash /home/user/twin-suns-table/dev/audit.sh /root/automation-gaps.md   # prints "ok N of M"
 ```
+
+`bash dev/newcards.sh` runs this audit, the always-on check, the play-test and Karabast's newest card tests together (about 8 minutes) and
+writes `/root/upd/words.md`: only what is new or worse than at the last release, by card. An empty list means that nothing needs teaching.
+At release, after the last engine change, run `bash dev/newcards.sh --save` and copy `dev/scripts/words-baseline.json` with the rest.
 
 Every ability of every card must read as `ok`. For each card in the gaps report:
 
@@ -72,7 +91,7 @@ cd /root/tools && node passives.js      # lists always-on lines that no reader m
    Always-on text is read by the `pv*` functions in app.js (`PVI`, `pvParse`, `pvAtkWhy`, `pvCombat`); t82 checks them.
 
 5. Check outcomes with Karabast's own card tests (about a minute per run; see `dev/kb/README.md`). Run them before and after a
-   change to the engine and compare with `cmp.py`. The release of 2026-12-28 passes about 6,370 of 8,643; the rest are listed
+   change to the engine and compare with `cmp.py`. The fourth release of 2026-12-28 passes about 7,470 of 8,643; the rest are listed
    there as test wording, premier rules, or cards still open.
 
 ## 4. Test
@@ -100,6 +119,10 @@ bash /home/user/twin-suns-table/dev/bots.sh bYYYYMM        # 24 bot games: want 
 6. Post a summary in the Twin Suns project: new cards, errata, audit result, tests, bot games, versions.
 
 ## Notes
+
+- Order of abilities (comp rules 7.6.9-12): `pendingTrigs` sorts by nesting level (`lvl`), then the active player, then the order the player
+  chose. When a player has 2 or more different abilities at the same moment and at least one has a choice, `trigOrder` waits for their choice.
+  `T.hold = true` in the tests turns this off; t88 tests it with `T.hold = false`.
 
 - The official feed draws the unique symbol (⟡) with the Cunning icon. cards.json uses `{unique}`; the update
   script keeps that fix and takes the right icon for new cards from SWUDB.
