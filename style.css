@@ -359,3 +359,9 @@ button.danger{border-color:var(--red,#d9534f);color:var(--red,#ff8a80)}button.da
 @media(max-width:760px),(max-height:500px){body:has(.table) #top{padding:4px 10px;gap:8px;flex-wrap:nowrap}body:has(.table) #nav{display:none}body:has(.table) .brand b{font-size:15px}body:has(.table) #menubtn{margin-left:auto}}
 @media(max-width:700px){.opps .res .muted:first-child{display:none}.opps .res,.opps .pile{font-size:11px}.opps .res b,.opps .pile b{font-size:14px}}
 @media(max-width:700px){.opps .res{grid-template-columns:1fr;justify-content:stretch;text-align:center}.opps .res>b{border-radius:8px 8px 0 0;padding:0}.opps .res>b+.muted{border-radius:0 0 8px 8px;padding:0;line-height:1.4;font-size:11px}}
+
+/* dragging a card from the hand: where it can go, and where it can't */
+.zone.glow-zone{border:2px solid #3ddc84!important;box-shadow:0 0 0 2px #3ddc84,inset 0 0 26px rgba(61,220,132,.45)}
+.zone.glow-zone.drop{border-style:dashed!important;background-color:rgba(61,220,132,.28)}
+.cd.drop{outline:3px dashed #3ddc84;outline-offset:2px}
+.cd.nodrop{outline:3px solid #ff3b30;outline-offset:2px;filter:grayscale(.6)}
