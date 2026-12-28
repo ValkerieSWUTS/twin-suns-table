@@ -5,7 +5,7 @@ PUT('s1','s1-u1',F('Wampa'),'ground'); PUT('s1','s1-h1',F('Vanquish'),'hand');
 let e=T.readFx('Choose a unit. Deal 2 damage to that unit unless its controller discards a card from their hand.'); out.push(ok(e&&e.k==='unless'&&e.alt==='disc','syril parse'));
 T.applyFx2('s0',e,'s1-u1','Syril',null); await W(100); let tr=TR('ask2'); out.push(ok(tr&&tr.s==='s1','controller asked'));
 T.applyFx2('s1',tr.fx,'yes','Syril',null); T.mp({trig:{[tr.id]:null}}); await W(100); let pk=P(); out.push(ok(pk&&pk.kind==='discard'&&pk.s==='s1','discard picker for controller')); T.pickDone(pk,['s1-h1']); await W(100); out.push(ok(X('s1-h1').z==='discard'&&!(X('s1-u1').d),'discarded, no damage')); clr();
-T.applyFx2('s0',e,'s1-u1','Syril',null); await W(100); tr=TR('ask2'); T.applyFx2('s1',tr.fx,'no','Syril',null); T.mp({trig:{[tr.id]:null}}); await W(100); out.push(ok(X('s1-u1').d===2,'declined: 2 damage'));  clr();
+PUT('s1','s1-h9',Object.values(C).find(c=>c.n==='Vanquish'),'hand'); T.applyFx2('s0',e,'s1-u1','Syril',null); await W(100); tr=TR('ask2'); T.applyFx2('s1',tr.fx,'no','Syril',null); T.mp({trig:{[tr.id]:null}}); await W(100); out.push(ok(X('s1-u1').d===2,'declined: 2 damage'));  clr();
 // I Am Your Father
 e=T.readFx('Deal 7 damage to an enemy unit unless its controller says "no." If they do, draw 3 cards.'); out.push(ok(e&&e.k==='unless'&&e.alt==='no'&&e.drw===3,'iayf parse'));
 DECK('s0',[F('Wampa'),F('Wampa'),F('Wampa'),F('Wampa')]); const h0=Object.values(T.GAME.seats.s0.cards).filter(x=>x.z==='hand').length;

@@ -1,4 +1,4 @@
-const out=[]; T.GAME.meta.seats.s1.bot=1; T.GAME.meta.seats.s0.bot=1; T.GAME.meta.ai='hard'; const X=i=>T.inst(i);
+T.AIS.paused=true; const out=[]; T.GAME.meta.seats.s1.bot=1; T.GAME.meta.seats.s0.bot=1; T.GAME.meta.ai='hard'; const X=i=>T.inst(i);
 const RT=async()=>{ for (let g=0; g<10; g++) { await W(250); const ts=T.pendingTrigs(); const pk=T.GAME.meta.cpick; if(pk){ const s=T.zAiPick(pk); T.pickDone(pk, s||[]); await W(350); continue; } if(!ts.length) break; const t=ts[0]; T.clearTrig(t.id); T.aiResolveTrig(t); await W(400); } };
 const GO=async(name,src,body,lab='Test',sid='s0')=>{ T.fire([{src,n:name,lab,body}],sid); await W(300); await RT(); };
 const ok=(c,m)=>(c?'ok ':'FAIL ')+m; const R0=()=>{ for (const s of ['s0','s1']) for (const z of ['ground','space','discard','hand']) for (const i of T.zoneList(s,z)) T.sp(s,{cards:{[i]:{...X(i),z:'gone'}}}); };

@@ -1,0 +1,23 @@
+const out=[]; const ok=(c,m,x)=>out.push((c?'ok ':'FAIL ')+m+(c?'':' '+JSON.stringify(x??null))); const X=i=>T.inst(i); const S=()=>T.GAME.seats.s0; T.GAME.meta.seats.s1.bot=0;
+const ui=(act,d={})=>{ const b=document.createElement('button'); b.dataset.act=act; for(const k in d) b.dataset[k]=d[k]; document.body.appendChild(b); b.click(); b.remove(); };
+const opts=()=>[...document.querySelectorAll('#modal [data-act=credgo]')].map(b=>+b.dataset.n); const rr=()=>T.readyRes('s0').length;
+const go=async(res,cr,x={})=>{ for(const t of T.pendingTrigs()) T.clearTrig(t.id); T.mp({cpick:null,cpq:[]}); CLR(); try{T.mclose();}catch{} for(const i of T.zoneList('s0','resource')) T.sp('s0',{cards:{[i]:{z:'gone'}}}); T.sp('s0',{credits:cr,force:false,...x}); if(res) RES('s0',res); T.mp({active:'s0',acted:null}); await W(80); };
+const LEAD=(id,c)=>{ T.sp('s0',{cards:{[id]:{...X(id),c:c.id,z:'leader',side:'L',ex:false,epic:false,at:null}}}); }; const L0=X('s0-0').c;
+const PV=F('Vanguard Infantry'), BM=F('Battlefield Marine'); T.hold=false;
+// a card
+await go(6,2); PUT('s0','s0-h',BM,'hand'); await W(60); const cost=T.costOf0?T.costOf('s0',BM,'s0-h'):2; ui('hplay',{i:'s0-h'}); await W(80); ok(JSON.stringify(opts())==='[0,1,2]','a card asks how many Credits to use',opts());
+ui('credgo',{n:1}); await W(300); ok(X('s0-h').z==='ground'&&S().credits===1&&rr()===6-(cost-1),'1 Credit pays 1 less',[X('s0-h').z,S().credits,rr(),cost]);
+await go(6,2); PUT('s0','s0-h',BM,'hand'); await W(60); ui('hplay',{i:'s0-h'}); await W(80); ui('credgo',{n:0}); await W(300); ok(S().credits===2&&rr()===6-cost,'or keep the Credits and pay with resources',[S().credits,rr()]);
+await go(6,2); PUT('s0','s0-h',BM,'hand'); await W(60); ui('hplay',{i:'s0-h'}); await W(80); ui('mclose'); await W(200); ok(X('s0-h').z==='hand'&&S().credits===2&&rr()===6,'Cancel pays nothing',[X('s0-h').z,S().credits,rr()]);
+await go(cost-1,2); PUT('s0','s0-h',BM,'hand'); await W(60); ui('hplay',{i:'s0-h'}); await W(80); ok(opts()[0]===1,'when resources are short, at least 1 Credit is needed',opts()); ui('credgo',{n:opts()[0]}); await W(300); ok(X('s0-h').z==='ground'&&S().credits===1&&rr()===0,'and the card is played',[X('s0-h').z,S().credits,rr()]);
+await go(6,0); PUT('s0','s0-h',BM,'hand'); await W(60); ui('hplay',{i:'s0-h'}); await W(300); ok(X('s0-h').z==='ground'&&!opts().length,'no question without Credits',opts());
+// an ability that costs resources
+await go(4,1); T.payRes&&0; { const e=T.readFx('Exhaust a unit unless its controller pays{cost_2}.'); PUT('s0','s0-u',F('Wampa'),'ground'); T.applyFx2('s1',e,'s0-u','Test',null); await W(100); T.hold=true; const tr=T.pendingTrigs().find(t=>t.fx?.k==='ask2'); ui('trig-yes',{id:tr?.id}); await W(300); const q=T.pendingTrigs().find(t=>t.fx?.op==='credswap'); ok(!!q&&!X('s0-u').ex,'an ability cost offers Credits too',[!!tr,LOG(4)]); if(q){ ui('trig-num',{id:q.id,o:1}); await W(300); ok(S().credits===0&&rr()===3,'and gives the resource back',[S().credits,rr()]); } T.hold=false; }
+// a friendly token as a cost: Credits, the Force, Shields and units all count
+{ const H=F('Han Solo','I Got a Really Good Feeling'); LEAD('s0-0',H); await go(0,1,{force:true}); PUT('s0','s0-u',F('Wampa'),'ground',{sh:1}); await W(80); T.hold=true; const a=(T.actionsOf||(()=>[]))('s0-0')||[]; T.applyFx2('s0',T.readFx('Defeat a friendly token.'),null,'Han Solo','s0-0'); await W(200); const p=T.GAME.meta.cpick; ok(p&&p.ids.length===3,'Credits, the Force and Shields can all be the friendly token',p?.ids); if(p){ T.pickDone(p,['s0-tok~fo~0']); await W(200); ok(!S().force&&S().credits===1,'the chosen one is defeated',[S().force,S().credits]); } T.hold=false; }
+// leaders with their own deploy cost
+{ LEAD('s0-0',F('Chewbacca','Hero of Kessel')); await go(3,0); ok(!!T.deployInfo('s0-0').why,'Chewbacca can’t deploy with 3 resources',T.deployInfo('s0-0')); await go(4,0); ok(!T.deployInfo('s0-0').why,'but can with 4',T.deployInfo('s0-0')); }
+await go(0,0); T.sp('s0',{cards:{'s0-0':{...X('s0-0'),c:L0}}});
+// giving up a ready resource keeps another one ready
+{ await go(3,0); const r=T.zoneList('s0','resource'); T.setCard(r[0],{ex:true}); await W(50); T.hold=true; T.applyFx2('s0',T.readFx('Defeat a friendly resource.'),null,'Test',null); await W(150); const p=T.GAME.meta.cpick; if(p) T.pickDone(p,[r[1]]); await W(200); ok(rr()===2&&T.zoneList('s0','resource').length===2,'a defeated resource can be the exhausted one',[rr(),!!p]); T.hold=false; }
+return out.join('\n');

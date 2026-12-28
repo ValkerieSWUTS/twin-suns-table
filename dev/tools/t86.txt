@@ -1,0 +1,24 @@
+const out=[]; const ok=(c,m,x)=>out.push((c?'ok ':'FAIL ')+m+(c?'':' '+JSON.stringify(x??null))); const X=i=>T.inst(i);
+const BM=F('Battlefield Marine'), WA=F('Wampa'), MF=F('Moisture Farmer'), DM=F('Darth Maul','Revenge At Last'); const B0=T.zoneList('s0','base')[0], B1=T.zoneList('s1','base')[0]; T.GAME.meta.seats.s1.bot=0;
+const clr=async()=>{ for(const t of T.pendingTrigs()) T.clearTrig(t.id); T.mp({cpick:null,cpq:[],nmab:null}); CLR(); T.setCard(B0,{d:0}); T.setCard(B1,{d:0}); await W(120); };
+const PIL=(id,c,at,x={})=>PUT(id.split('-')[0],id,c,'up',{at,...x}); const atk=(a,t,o)=>{ const s=T.simAttack?T.simAttack(a,t):null; T.startAttack(a,t,{...(s?{ap:s.ap,dp:s.dp,ow:s.ow,sab:s.sab}:{}),...o}); };
+T.hold=false; T.mp({active:'s0',acted:null});
+// Darth Maul attacking two units
+PUT('s0','s0-m',DM,'ground',{sh:1}); PUT('s1','s1-w',WA,'ground'); PUT('s1','s1-f',MF,'ground'); atk('s0-m','s1-w',{t2:'s1-f'}); await W(900);
+ok(!X('s0-m').d&&!X('s0-m').sh,'one Shield absorbs the damage of both defenders',X('s0-m')); ok(X('s1-w').z==='discard'&&X('s1-f').z==='discard','and both defenders are defeated',[X('s1-w').z,X('s1-f').z]); await clr();
+PUT('s0','s0-m',DM,'ground'); PIL('s0-r',F('Ruthlessness'),'s0-m'); PUT('s1','s1-a',MF,'ground'); PUT('s1','s1-b',MF,'ground'); atk('s0-m','s1-a',{t2:'s1-b'}); await W(1500);
+ok(X(B1).d===4,'Ruthlessness resolves once for each defeated defender',[X(B1).d,TR()]); await clr();
+// Overwhelm still counts the "+1/+0 for this attack" of the event when the defender is already gone
+PUT('s0','s0-m',DM,'ground',{akw:'Overwhelm'}); PIL('s0-l',F('Fallen Lightsaber'),'s0-m'); PUT('s1','s1-a',MF,'ground',{d:3}); PUT('s1','s1-b',MF,'ground',{d:3}); { const s=T.simAttack('s0-m','s1-a'); T.startAttack('s0-m','s1-a',{ap:s.ap+1,dp:s.dp,ow:true,t2:'s1-b'}); await W(1800); const p=X(B1).d; ok(p===2*(s.ap+1)||p===0&&X('s1-a').z!=='discard','Overwhelm deals the full damage for both defenders that left play',[p,s.ap,LOG(8)]); } await clr();
+// Galen Erso blanks a named Pilot upgrade
+{ const G=PUT('s0','s0-g',F('Galen Erso',"You'll Never Win"),'ground'); PUT('s1','s1-x',F('Alliance X-Wing'),'space'); PIL('s1-p',F('Independent Smuggler'),'s1-x',{pil:true}); await W(80); ok(T.kwNum(T.def(X('s1-x')),'Raid')===1,'Independent Smuggler gives Raid 1'); T.mp({nmab:{a:{nm:'Independent Smuggler',g:G,gk:X(G).k,by:'s0'}}}); await W(120); ok(T.kwNum(T.def(X('s1-x')),'Raid')===0,'but not while Galen Erso names it',T.kwNum(T.def(X('s1-x')),'Raid')); } await clr();
+// two units played for free from a search: the first one's draw can't take the second
+DECK('s0',[F('Disposable B1'),F('Ant Droid'),F('AT-ST'),F('Protector'),F('Rebel Pathfinder'),F('Resupply'),F('Porg'),WA,BM,MF]); PUT('s0','s0-v',F('Darth Vader','Any Methods Necessary'),'hand'); T.moveTo('s0-v','ground'); T.fireFor?.('s0-v','When Played','s0'); if(!T.fireFor) T.fire([{src:'s0-v',n:'Darth Vader',lab:'When Played',body:F('Darth Vader','Any Methods Necessary').tx.split('When Played: ')[1]}],'s0'); await W(700);
+{ const p=T.GAME.meta.cpick; if(p) T.pickDone(p,['s0-dk0','s0-dk1']); await W(1800); ok(!!p&&T.zoneList('s0','hand').length===2&&T.GAME.seats.s0.deck.length===6,'Darth Vader: both draws come from the deck',[T.zoneList('s0','hand'),T.GAME.seats.s0.deck.length,LOG(14)]); } await clr();
+// Max Rebo: one more regroup phase for each copy, and "this regroup phase" ends with the first one
+{ const R=F('Max Rebo','Encore!'), all=Object.keys(T.GAME.seats); const l=()=>all.flatMap(s=>Array.from({length:9},(_,i)=>s)); for(const s of all) DECK(s,Array.from({length:12},()=>BM)); PUT('s0','s0-m',R,'ground'); PUT('s1','s1-m',R,'ground'); PUT('s0','s0-n',WA,'ground',{ex:true}); T.mp({rg2:null,rgx:null}); T.endPhase(); await W(500); const r=T.GAME.meta.round; T.setCard('s0-n',{ex:true,nord:r}); let n=0; const seen=[];
+while(T.GAME.meta.phase==='regroup'&&n<6){ n++; for(const s of all) if(T.GAME.seats[s].rgDraw!==T.GAME.meta.round) T.regroupDraw(s); for(const s of all) if(!T.GAME.seats[s].regroup) T.regroupReady(s); seen.push(!!X('s0-n').ex); await W(500); }
+ok(n===3,'two Max Rebo give two additional regroup phases',n); ok(seen[0]===true&&seen[1]===false,"a unit that doesn't ready this regroup phase readies in the next one",seen); } await clr();
+// the Unique rule question closes when one of the copies leaves play
+PUT('s0','s0-a',F('Latts Razzi','Deadly Whipmaster'),'ground'); PUT('s0','s0-b',F('Latts Razzi','Deadly Whipmaster'),'hand'); T.hold=true; T.moveTo('s0-b','ground'); await W(400); { const q=T.GAME.meta.cpick; T.defeat('s0-b'); await W(500); ok(q?.z?.cf==='uniq'&&!T.GAME.meta.cpick&&X('s0-a').z==='ground','the Unique rule question closes by itself',[q?.title,T.GAME.meta.cpick?.title]); } T.hold=false; await clr();
+return out.join('\n');

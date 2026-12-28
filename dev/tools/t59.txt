@@ -25,7 +25,7 @@ PUT('s0','s0-at',F('Wampa'),'ground'); T.mp({patk:{a:'s0-at',t:T.zoneList('s1','
 // Zuckuss
 DECK('s1',[F('Avenger'),F('Wampa')]); T.applyNamed('s0',{mode:'zuck',n:4},'Avenger','Zuck','s0-at'); await W(60); out.push(ok(T.GAME.meta.patk&&T.GAME.meta.patk.mod.ap===4,'+4/+0 on match')); T.mp({patk:null}); clr();
 // Galen Erso: loses abilities incl hand
-PUT('s0','s0-ge',F('Galen Erso'),'ground'); PUT('s1','s1-wa',F('Wampa'),'ground'); T.applyNamed('s0',{mode:'noab'},'Wampa','Galen','s0-ge'); await W(60); out.push(ok(X('s1-wa').noab&&X('s1-h2').noab,'opponent cards with that name lose abilities (in play and hand)')); out.push(ok(T.noabOn(X('s1-wa')),'noab active while Galen in play')); T.moveTo('s0-ge','discard'); await W(50); out.push(ok(!T.noabOn(X('s1-wa')),'ends when Galen leaves')); clr();
+PUT('s0','s0-ge',F('Galen Erso'),'ground'); PUT('s1','s1-wa',F('Wampa'),'ground'); T.applyNamed('s0',{mode:'noab'},'Wampa','Galen','s0-ge'); await W(60); out.push(ok(T.noabOn(X('s1-wa'))&&T.def(X('s1-h2')).noab,'opponent cards with that name lose abilities (in play and hand)')); out.push(ok(T.noabOn(X('s1-wa')),'noab active while Galen in play')); T.moveTo('s0-ge','discard'); await W(50); out.push(ok(!T.noabOn(X('s1-wa')),'ends when Galen leaves')); clr();
 // Intelligence Agency look and may discard
 PUT('s1','s1-h4',F('Avenger'),'hand'); const n1=T.zoneList('s1','hand').length; T.applyFx2('s0',{...R(g('Intelligence Agency')),seat:'s1'},null,'IA','s0-x'); await W(80); let pk=P(); out.push(ok(pk&&pk.kind==='hlook'&&pk.min===0,'hand look with optional discard')); if(pk){ T.pickDone? null:null; } clr();
 // Mother Talzin discard then may play
