@@ -105,6 +105,9 @@ bash /home/user/twin-suns-table/dev/test.sh                # all regression test
 bash /home/user/twin-suns-table/dev/bots.sh bYYYYMM        # 24 bot games: want 0 errors and 0 stalls
 ```
 
+Online tables, phone layout and decklist forms have their own tests with real browsers: see `dev/net/README.md`. Run them after any
+change to the stores (`NetStore`, `merge`, `mp`) or to `meta` keys that hold objects.
+
 ## 5. Release
 
 1. Copy the changed files from `/root/build` to the repo: `app.js`, `cards.json`, `art.json`, `printings.json`,

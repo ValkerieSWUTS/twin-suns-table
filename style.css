@@ -355,3 +355,7 @@ button.danger{border-color:var(--red,#d9534f);color:var(--red,#ff8a80)}button.da
 .res .resplayable{grid-column:1/-1}
 .bd.av{background:#2f9e6e;right:3px;top:78px}.bd.wk{background:#7a4fb5;right:3px;top:96px}
 .bd.glow-trig{outline:2px solid var(--amber);outline-offset:1px;cursor:pointer}
+/* small screens: at the table the page links move into the Menu, so the bar stays one row and the board gets the space */
+@media(max-width:760px),(max-height:500px){body:has(.table) #top{padding:4px 10px;gap:8px;flex-wrap:nowrap}body:has(.table) #nav{display:none}body:has(.table) .brand b{font-size:15px}body:has(.table) #menubtn{margin-left:auto}}
+@media(max-width:700px){.opps .res .muted:first-child{display:none}.opps .res,.opps .pile{font-size:11px}.opps .res b,.opps .pile b{font-size:14px}}
+@media(max-width:700px){.opps .res{grid-template-columns:1fr;justify-content:stretch;text-align:center}.opps .res>b{border-radius:8px 8px 0 0;padding:0}.opps .res>b+.muted{border-radius:0 0 8px 8px;padding:0;line-height:1.4;font-size:11px}}

@@ -1,0 +1,13 @@
+const fs = require('fs');
+module.exports = async ({ P, h, st }) => { const T0 = Date.now(), MAX = +(process.env.SECS || 60) * 1000;
+  for (const p of P) await p.evaluate(() => { const T = window.__ts; localStorage.setItem('ts-aispeed', '60'); window.__auto = T.GAME.view; setInterval(() => { const G = T.GAME; if (!G) return; const me = G.view, m = G.meta; try { if (m.phase === 'setup' && G.seats[me].setup === 1) T.withSeat(me, () => T.aiSetup(me)); else { T.settleTrigs(); T.aiTick(); } } catch (e) { console.error('AUTO ' + e.message); } }, 120); });
+  let last = '', same = 0, div = 0, divs = []; while (Date.now() - T0 < MAX) { await h.waitForTimeout(1500);
+    // compare states after pausing
+    const s = await Promise.all(P.map(p => p.evaluate(() => { const T = window.__ts; return { m: JSON.stringify(T.GAME.meta), s: JSON.stringify(T.GAME.seats), r: T.GAME.meta.round, ph: T.GAME.meta.phase, st: T.GAME.meta.status, a: T.GAME.meta.active, t: T.pendingTrigs().map(t => t.s + ':' + t.n + '/' + t.lab), cp: T.GAME.meta.cpick?.s, pa: !!T.GAME.meta.patk }; })));
+    const k = s[0].m + s[0].s; if (k === last) same++; else same = 0; last = k; if (process.env.V) console.log(((Date.now() - T0) / 1000).toFixed(0), s[0].r, s[0].ph, s[0].a, s[0].t.join(), s.map(x => x.m.length + x.s.length).join());
+    if (same >= 4 || s[0].st === 'over' || s[0].st === 'ended') { console.log('STOP', same >= 4 ? 'STALL' : s[0].st, JSON.stringify(s.map(x => ({ r: x.r, ph: x.ph, a: x.a, t: x.t, cp: x.cp, pa: x.pa }))).slice(0, 1200)); break; } }
+  // freeze everyone, wait for the wire, then compare
+  await Promise.all(P.map(p => p.evaluate(() => { window.__auto = null; const T = window.__ts; T.AIS.paused = true; }))); await h.waitForTimeout(1500);
+  const f = await Promise.all(P.map(p => p.evaluate(() => { const T = window.__ts; const o = {}; const w = (x, k) => { if (x && typeof x === 'object') { for (const j in x) w(x[j], k + '.' + j); } else if (x !== null && x !== undefined) o[k] = x; }; w(T.GAME.meta, 'm'); w(T.GAME.seats, 's'); return o; })));
+  for (let i = 1; i < f.length; i++) { const ks = new Set([...Object.keys(f[0]), ...Object.keys(f[i])]); const d = [...ks].filter(k => f[0][k] !== f[i][k]); console.log('DIFF host vs', i, d.length, d.slice(0, 12).map(k => `${k}: ${f[0][k]} / ${f[i][k]}`).join(' ; ').slice(0, 900)); }
+  const L = await h.evaluate(() => { const T = window.__ts; const e = Object.values(T.GAME.log.e || {}).filter(Boolean); return [T.GAME.meta.round, T.GAME.meta.status, e.length, e.slice(-6).map(x => x.t || x.m || JSON.stringify(x)).join(' ; ').slice(0, 700)]; }); console.log(JSON.stringify(L)); };
