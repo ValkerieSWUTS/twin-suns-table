@@ -21,3 +21,9 @@ build served on :8123 (`dev/setup.sh`).
 Not every failing test is a bug here. Many use prompts that Karabast words or orders differently, premier (1 v 1) rules, or
 setups the adapter can't build ("unsup"). Look at each one before changing the engine. These tests give a random result:
 Han Solo Gamblin' Man 3, The Will of the Force 4, Lom Pyke 1, Chopper Metal Menace, Elia Kane.
+
+## Helpers for reading results
+- `q.sh "FILTER" [n]` runs only the matching spec files and prints the failing tests; `sh.py PREFIX nameRegex [max]` prints failing tests with the last test lines and the game log.
+- `g.py before after max regex…` prints excerpts of app.js (its lines are very long); `pt.py` is the exact-match patch helper.
+- `rd.js "effect text"…` shows how the reader understands a text; `cs.js` lists "If X, Y" bodies whose Y it can't read.
+- `ev1.js 'JS using T'` evaluates an expression in a solo game page.

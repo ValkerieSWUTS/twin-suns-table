@@ -1,0 +1,4 @@
+// node ev1.js 'js expression using T' : evaluate in a solo game page
+const { chromium } = require('/root/tools/node_modules/playwright-core');
+(async()=>{const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});const p=await b.newPage();p.on('pageerror',e=>console.log('ERR',e.message));p.on('console',m=>{if(/error|warn/i.test(m.type()))console.log(m.text().slice(0,300))});await p.goto('http://127.0.0.1:8123/index.html#solo');await p.waitForSelector('#sdeck');await p.waitForTimeout(400);await p.selectOption('#sn','1');await p.selectOption('#sai','off');await p.click('[data-act=solo]');await p.waitForTimeout(700);
+for(const x of process.argv.slice(2))console.log(JSON.stringify(await p.evaluate(x=>{const T=window.__ts;const C=n=>Object.values(T.allNames?[]:[]);return eval(x)},x),null,0));await b.close()})()

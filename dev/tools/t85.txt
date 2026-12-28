@@ -1,0 +1,27 @@
+const out=[]; const ok=(c,m,x)=>out.push((c?'ok ':'FAIL ')+m+(c?'':' '+JSON.stringify(x??null))); const X=i=>T.inst(i);
+const BM=F('Battlefield Marine'), WA=F('Wampa'); const B0=T.zoneList('s0','base')[0], B1=T.zoneList('s1','base')[0]; T.GAME.meta.seats.s1.bot=0;
+const clr=async()=>{ for(const t of T.pendingTrigs()) T.clearTrig(t.id); if(T.GAME.meta.cpick) T.mp({cpick:null}); CLR(); await W(120); };
+const act=(s,src,n,lab,body)=>T.fire([{src,n,lab,body}],s);
+T.hold=false; T.mp({active:'s0',acted:null});
+const L0=T.zoneList('s0','leader')[0];
+// "Defeat a unit" can choose a leader unit
+const l1=T.zoneList('s1','leader')[0]; T.setCard(l1,{z:'ground',side:'U',d:0,ex:false}); act('s0',null,"Rival's Fall",'Event','Defeat a unit.'); await W(700);
+ok(X(l1).z==='leader',"Rival's Fall defeats a leader unit",[X(l1).z,TR()]); await clr();
+// returning a resource can be confirmed
+PUT('s0','s0-r1',BM,'resource'); PUT('s0','s0-r2',WA,'resource'); act('s0',null,'Citadel Research Center','Epic Action',"Return a friendly resource to its owner's hand."); await W(600);
+{ const p=T.GAME.meta.cpick; ok(p&&p.min===1&&p.max===1,'returning a resource asks for exactly one',p&&[p.min,p.max]); if(p) T.pickDone(p,['s0-r1']); await W(300); ok(X('s0-r1').z==='hand','the chosen resource returns to hand',X('s0-r1').z); } await clr();
+// a leader with Shielded gets its Shield on deploy
+{ const old=X(L0).c; T.GAME.seats.s0.cards[L0].c=F('Iden Versio','Inferno Squad Commander').id; T.setCard(L0,{z:'leader',side:'L',sh:0,ex:false,epic:false}); T.deployLeader?.(L0); await W(300); ok(!T.deployLeader||X(L0).sh===1,'Iden Versio deploys with a Shield',X(L0)); T.setCard(L0,{z:'leader',side:'L',sh:0}); T.GAME.seats.s0.cards[L0].c=F('Grogu','Charming Companion').id;
+// Grogu deploys through his own ability
+T.setCard(L0,{z:'leader',side:'L',ex:false,epic:false}); PUT('s0','s0-u',F('Sabine Wren','You Can Count On Me'),'ground'); ok(!!T.evMatch(T.evNorm('When you play a{unique}unit that costs 4 or more'),{t:'play',who:'s0',u:'s0-u',kind:'unit'},'s0',{iid:L0,x:X(L0)}),'Grogu sees a unique unit that costs 4',null);
+ok(!T.evMatch(T.evNorm('When you play a{unique}unit that costs 4 or more'),{t:'play',who:'s0',u:'s0-a',kind:'unit'},'s0',{iid:L0,x:X(L0)}),'but not a unit that is not unique'); act('s0',L0,'Grogu','When you play',F('Grogu','Charming Companion').tx.replace(/^[^:]*: /,'')); await W(1500); ok(T.pendingTrigs().some(t=>/deploy/i.test(t.body)),'and asks to deploy',[TR(),LOG(5),T.GAME.meta.cpick]);
+T.GAME.seats.s0.cards[L0].c=old; } await clr();
+// units defeated together see each other
+T.setCard(B0,{d:5}); PUT('s0','s0-t',F('The Twins',"We Don't Want War"),'ground'); PUT('s0','s0-a',BM,'ground'); T.defeat('s0-t'); T.defeat('s0-a'); await W(700); ok(X(B0).d===4,'The Twins heals when defeated together with a friendly unit',[X(B0).d,TR()]); await clr();
+// indirect damage can't be prevented
+PUT('s1','s1-a',F('Lurking TIE Phantom'),'space'); T.damage('s1-a',1,'x',{by:'s0',ability:true,unprev:true,ind:true}); ok(X('s1-a').d===1,'Lurking TIE Phantom takes indirect damage',X('s1-a').d); T.setCard('s1-a',{d:0}); T.damage('s1-a',1,'x',{by:'s0',ability:true}); ok(!X('s1-a').d,'but not other ability damage',X('s1-a').d); await clr();
+// the same number keyword twice adds up
+PUT('s0','s0-a',BM,'ground'); T.setCard('s0-a',{pkw:T.GAME.meta.round+'-'+T.GAME.meta.phase+'|Restore 1, Restore 1'}); await W(80); ok(T.kwNum(T.def(X('s0-a')),'Restore')===2,'Restore 1 twice is Restore 2',T.kwNum(T.def(X('s0-a')),'Restore')); await clr();
+// readers
+for (const [t,k] of [['defeat a non-leader unit they control.','defeat'],['Resource the top card of your deck.','restop1']]) { const e=T.readFx(t); ok(e&&e.k===k&&!/[a-z]{3}/i.test(e.rest||''),'reads: '+t,e); }
+return out.join('\n');
