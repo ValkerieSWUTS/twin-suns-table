@@ -67,7 +67,7 @@ for(const i of ['s0-a','s0-b']) T.setCard(i,{ex:true}); A(g('Jyn Erso|Her Father
 // Timely Reinforcements
 const n0=T.ctlUnits('s0').length; T.applyFx2('s0',{...R(g('Timely')),seat:'s1'},null,'TR','s0-x'); await W(60); const nw=T.ctlUnits('s0').length-n0; out.push(ok(nw===4,'X-Wing per 2 opponent resources ('+nw+')'));
 // Rio Durant own play
-PUT('s1','s1-rd',F('Battlefield Marine'),'hand'); T.applyFx2('s0',{k:'ownplay',refT:'s1-rd'},'s1-rd','Rio','s0-x'); await W(40); let tr=TR('ask2'); if(tr) T.applyFx2(tr.s,tr.fx,'yes','Rio','s0-x'); await W(150); out.push(ok(['ground','space'].includes(X('s1-rd').z)&&X('s1-rd').sh>0,'owner plays it free with Shielded')); clr();
+PUT('s1','s1-rd',F('Battlefield Marine'),'hand'); T.applyFx2('s0',{k:'ownplay',refT:'s1-rd',shd:1},'s1-rd','Rio','s0-x'); await W(40); let tr=TR('ask2'); if(tr) T.applyFx2(tr.s,tr.fx,'yes','Rio','s0-x'); await W(150); out.push(ok(['ground','space'].includes(X('s1-rd').z)&&X('s1-rd').sh>0,'owner plays it free with Shielded')); clr();
 // Bothan-5 capture from discard
 PUT('s0','s0-b5',F('Wampa'),'space'); PUT('s0','s0-cap',F('Battlefield Marine'),'discard'); T.applyFx2('s0',R(g('Bothan-5')),'s0-cap','B5','s0-b5'); await W(40); out.push(ok(X('s0-cap').z==='captured','captures from discard'));
 // Mother Talzin Time Has Come
