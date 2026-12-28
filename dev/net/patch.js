@@ -4,4 +4,5 @@ module.exports = async (ctx) => { let s = fs.readFileSync(process.env.APP || '/r
   r("if (isBot(tr.s)) { if (!isHost()) return; startTrig", "if (isBot(tr.s)) { if (!isHost() && !window.__auto) return; startTrig");
   r("if (!GAME || !isHost() || !aiLevel()", "if (!GAME || (!isHost() && !window.__auto) || !aiLevel()");
   r("const aiLevel = () => GAME?.meta?.ai || null;", "const aiLevel = () => window.__auto ? 'hard' : GAME?.meta?.ai || null;");
+  r("window.__ts = {", "window.__ts = { aiPick,");
   await ctx.route('**/app.js*', x => x.fulfill({ body: s, contentType: 'application/javascript' })); };

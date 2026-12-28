@@ -27,7 +27,7 @@ out.push(ok(x.z==='ground'&&x.ex,'Luke moved to ground exhausted: '+x.z+' '+x.ex
 BTN(/^No: put him/); await W(300); out.push(ok(T.GAME.seats.s0.cards['s0-q2'].z==='discard','No puts him in discard'));
 // direct upgrade defeat
 PUT('s0','s0-q3',V('Space'),'space'); PUT('s0','s0-q4',F('Luke Skywalker','You Still With Me?'),'up',{at:'s0-q3',pil:true}); await W(50); T.moveTo('s0-q4','discard'); await W(400);
-out.push(ok(T.GAME.seats.s0.cards['s0-q4'].z==='ground','Luke saved when the upgrade itself is defeated')); BTN(/^Yes: keep/); await W(200); out.push(ok(T.GAME.seats.s0.cards['s0-q4'].z==='ground'&&!TR().length,'Yes keeps him'));
+out.push(ok(T.GAME.seats.s0.cards['s0-q4'].z==='ground','Luke saved when the upgrade itself is defeated')); BTN(/^Yes: keep/); await W(600); out.push(ok(T.GAME.seats.s0.cards['s0-q4'].z==='ground'&&!TR().length,'Yes keeps him'));
 return out;`,
 // 4 Han Solo played as pilot on Falcon: attack, combat damage first
 `${PRE}
