@@ -91,7 +91,7 @@ cd /root/tools && node passives.js      # lists always-on lines that no reader m
    Always-on text is read by the `pv*` functions in app.js (`PVI`, `pvParse`, `pvAtkWhy`, `pvCombat`); t82 checks them.
 
 5. Check outcomes with Karabast's own card tests (about a minute per run; see `dev/kb/README.md`). Run them before and after a
-   change to the engine and compare with `cmp.py`. The fourth release of 2026-12-28 passes about 7,470 of 8,643; the rest are listed
+   change to the engine and compare with `cmp.py`. The fifth release of 2026-12-28 passes about 7,480 of 8,643; the rest are listed
    there as test wording, premier rules, or cards still open.
 
 ## 4. Test
@@ -123,6 +123,8 @@ bash /home/user/twin-suns-table/dev/bots.sh bYYYYMM        # 24 bot games: want 
 - Order of abilities (comp rules 7.6.9-12): `pendingTrigs` sorts by nesting level (`lvl`), then the active player, then the order the player
   chose. When a player has 2 or more different abilities at the same moment and at least one has a choice, `trigOrder` waits for their choice.
   `T.hold = true` in the tests turns this off; t88 tests it with `T.hold = false`.
+- Ty Yorrick: `applyFx2` and `pickDone` first make a trial run that stores nothing (`tyTrial`). If it deals ability damage for a player who
+  controls Ty, that player is asked, and the step runs with the answer in `TYC`. A new way to deal damage needs `{ by, ability: true }` to count.
 
 - The official feed draws the unique symbol (⟡) with the Cunning icon. cards.json uses `{unique}`; the update
   script keeps that fix and takes the right icon for new cards from SWUDB.
