@@ -1,0 +1,4 @@
+// node rd.js "effect text"... : what readFx makes of a text
+const { chromium } = require('/root/tools/node_modules/playwright-core');
+(async()=>{const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});const p=await b.newPage();await p.goto('http://127.0.0.1:8123/index.html#solo');await p.waitForSelector('#sdeck');await p.waitForTimeout(400);await p.selectOption('#sn','1');await p.selectOption('#sai','off');await p.click('[data-act=solo]');await p.waitForTimeout(700);
+for(const t of process.argv.slice(2))console.log(t.slice(0,80),'\n  ',await p.evaluate(t=>{let r=t,o='';for(let i=0;i<5&&r;i++){const e=window.__ts.readFx(r);if(!e){o+=' UNREAD:'+r;break}const{rest,txt,...k}=e;o+=JSON.stringify(k)+' | ';r=String(rest||'').trim();if(!/[a-z]{3}/i.test(r))break}return o},t));await b.close()})()
