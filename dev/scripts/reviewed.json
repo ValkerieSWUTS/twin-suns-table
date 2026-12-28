@@ -1,0 +1,430 @@
+{
+"1086021299:tx": {
+"n": "Arquitens Assault Cruiser",
+"sig": "91f2443879f0"
+},
+"1146162009:tx": {
+"n": "Mind Trick",
+"sig": "2935e601791e"
+},
+"1160624693:tx": {
+"n": "Eeth Koth, Spiritual Warrior",
+"sig": "bbf9a6d1f634"
+},
+"1304452249:tx": {
+"n": "Covetous Rivals",
+"sig": "ffb9a68f6928"
+},
+"1334131376:tx": {
+"n": "Crix Madine, Strike Team Strategist",
+"sig": "d0508e5444ea"
+},
+"1368144544:tx": {
+"n": "Imprisoned",
+"sig": "e8a3a2894570"
+},
+"1444437999:tx": {
+"n": "Beast Lair",
+"sig": "31f4c0faff01"
+},
+"1446255223:tx": {
+"n": "Gunga City Guard",
+"sig": "ef2fd8a8c4fa"
+},
+"1743599390:tx": {
+"n": "Trandoshan Hunters",
+"sig": "7d3239dc94e2"
+},
+"1759702973:tx": {
+"n": "General Grievous, Scuttling to Safety",
+"sig": "ccfa95aafe33"
+},
+"1768040578:tx": {
+"n": "Captain Rex, Into the Firefight",
+"sig": "187aaba72ab1"
+},
+"1911230033:tx": {
+"n": "Wingman Victor Three, Backstabber",
+"sig": "5da4b4553604"
+},
+"192246543:tx": {
+"n": "Restore Freedom",
+"sig": "a6eb75a79181"
+},
+"1925389607:tx": {
+"n": "Jaunty Light Freighter",
+"sig": "48c867c570d8"
+},
+"2147688448:h": {
+"n": "Heroic Purrgil",
+"sig": "5146a90424fa"
+},
+"2221908324:tx": {
+"n": "The Elite Squad, Neutralizing Insurgents",
+"sig": "32319fa4c7d2"
+},
+"2418476827:b.tx": {
+"n": "Jabba the Hutt, Crime Boss",
+"sig": "6525413d16ff"
+},
+"2424880043:tx": {
+"n": "Boba Fett's Rancor, Emotionally Complex Creature",
+"sig": "42c00790df69"
+},
+"249398533:tx": {
+"n": "Obedient Vanguard",
+"sig": "7553694874cb"
+},
+"26166404:as": {
+"n": "Chancellor Palpatine, Playing Both Sides",
+"sig": "737a0e24d1aa"
+},
+"26166404:tr": {
+"n": "Chancellor Palpatine, Playing Both Sides",
+"sig": "d024c25a7170"
+},
+"2703877689:tx": {
+"n": "Resupply",
+"sig": "0149337a34e1"
+},
+"2740761445:tx": {
+"n": "Guild Target",
+"sig": "ea84d9140c22"
+},
+"2742665601:b.tx": {
+"n": "Nala Se, Clone Engineer",
+"sig": "b3288c52d7c4"
+},
+"2784756758:b.tx": {
+"n": "Obi-Wan Kenobi, Patient Mentor",
+"sig": "d5e6df057b3e"
+},
+"2824985366:tx": {
+"n": "Twi'lek Kalikori",
+"sig": "ec9ca63350ce"
+},
+"2870878795:b.tx": {
+"n": "Padmé Amidala, Serving the Republic",
+"sig": "bd56708d62d8"
+},
+"2948071304:tx": {
+"n": "Vonreg's TIE Interceptor, Ace of the First Order",
+"sig": "fae6846efeb6"
+},
+"2967567348:tx": {
+"n": "Asajj Ventress, Reluctant Hunter",
+"sig": "514446e42767"
+},
+"301860476:tx": {
+"n": "Krrsantan, Hit and Run",
+"sig": "04a823b55d74"
+},
+"3046952481:tx": {
+"n": "Undercity Hunting Team",
+"sig": "8abbb7e8d551"
+},
+"3127897445:b.tx": {
+"n": "Maz Kanata, Eclectic Pirate Queen",
+"sig": "06875b6313a8"
+},
+"3127897445:tx": {
+"n": "Maz Kanata, Eclectic Pirate Queen",
+"sig": "2c245b530f76"
+},
+"3148212344:tx": {
+"n": "Admiral Yularen, Fleet Coordinator",
+"sig": "6dc9ac2ed7b3"
+},
+"316612761:tx": {
+"n": "Sabé, Queen's Shadow",
+"sig": "a32d7e298a6a"
+},
+"3280523224:tx": {
+"n": "Rukh, Thrawn's Assassin",
+"sig": "3f0678e72de2"
+},
+"3287404938:tx": {
+"n": "Determined Recruit",
+"sig": "4f3033f9b988"
+},
+"3410014206:tx": {
+"n": "Vanguard Droid Bomber",
+"sig": "0e1cf14ad13f"
+},
+"3431725769:tr": {
+"n": "Unfettered Ambition",
+"sig": "1756538f552d"
+},
+"3885807284:tr": {
+"n": "Fight Fire With Fire",
+"sig": "77cc6ca9b160"
+},
+"3987987905:tx": {
+"n": "Hardpoint Heavy Blaster",
+"sig": "fdc7880662c8"
+},
+"4046328280:tx": {
+"n": "Razor Crest, Outfitted Armament",
+"sig": "4aad9b6492e2"
+},
+"4287527709:tx": {
+"n": "Tantive IV, Carrying Hope",
+"sig": "c8f0b419905e"
+},
+"4602353389:tx": {
+"n": "Brain Invaders",
+"sig": "1fc416fcd184"
+},
+"4626028465:b.tx": {
+"n": "Boba Fett, Collecting the Bounty",
+"sig": "6a5996cfba9f"
+},
+"4637578649:b.tx": {
+"n": "Darth Revan, Scourge of the Old Republic",
+"sig": "12309a661003"
+},
+"4637578649:tx": {
+"n": "Darth Revan, Scourge of the Old Republic",
+"sig": "55e84aab4609"
+},
+"4781649615:tx": {
+"n": "Boba Fett, Krayt's Claw Commander",
+"sig": "7d8095accef8"
+},
+"4843225228:tx": {
+"n": "Phase-III Dark Trooper",
+"sig": "7d3b133aa82f"
+},
+"4894267161:tx": {
+"n": "Fulcrum",
+"sig": "68d7b1791980"
+},
+"4976768529:tx": {
+"n": "Boonta Eve Flagbearer",
+"sig": "4a85b43fda92"
+},
+"5037262613:tx": {
+"n": "Populist Advisor",
+"sig": "79b092585d6a"
+},
+"505904136:tx": {
+"n": "Scanning Officer",
+"sig": "a67e98e6a7d5"
+},
+"518313150:tx": {
+"n": "Embo, Stoic and Resolute",
+"sig": "e096539312d7"
+},
+"5222380842:tx": {
+"n": "Darth Vader, No One to Stop Us",
+"sig": "5490e043c50c"
+},
+"5230572435:tx": {
+"n": "Mace Windu, Party Crasher",
+"sig": "88b5915dfb7f"
+},
+"5375722883:tx": {
+"n": "R2-D2, Artooooooooo!",
+"sig": "0afffc967d65"
+},
+"5390030381:tx": {
+"n": "Infused Brawler",
+"sig": "04b81955c412"
+},
+"5495312929:b.tx": {
+"n": "Omega, Close Your Eyes and Focus",
+"sig": "51b618d7a032"
+},
+"5752414373:tx": {
+"n": "Millennium Falcon, Lando's Pride",
+"sig": "e48fee72291e"
+},
+"587196584:tx": {
+"n": "Independent Smuggler",
+"sig": "5c369f182cab"
+},
+"6012814125:tx": {
+"n": "Village Troublemaker",
+"sig": "d7252dd63f71"
+},
+"6190335038:tr": {
+"n": "Aayla Secura, Master of the Blade",
+"sig": "47244cf1317e"
+},
+"622803599:b.tx": {
+"n": "Jabba the Hutt, His High Exaltedness",
+"sig": "2eb888728098"
+},
+"6565211534:tr": {
+"n": "Mayor's Majordomo, No Problem Groveling",
+"sig": "cf952f1f42eb"
+},
+"6775288707:tx": {
+"n": "Scorch, Imperial Commando",
+"sig": "514d3ca8d9de"
+},
+"6888483740:tx": {
+"n": "Qi'ra, Survivor",
+"sig": "f46618307577"
+},
+"6954704048:tx": {
+"n": "Heroic Sacrifice",
+"sig": "9f05f3436681"
+},
+"7057086144:tx": {
+"n": "Veiled Strength",
+"sig": "aa245f908a9d"
+},
+"7077983867:tx": {
+"n": "Ahsoka Tano, Fighting For Peace",
+"sig": "e10cbb78678d"
+},
+"7138400365:tx": {
+"n": "The Invisible Hand, Crawling With Vultures",
+"sig": "4fbe4d52ad54"
+},
+"73206444:tx": {
+"n": "Command",
+"sig": "3c005bb011f8"
+},
+"7325248681:tx": {
+"n": "Sabine's Masterpiece, Crazy Colorful",
+"sig": "0625c0ce829d"
+},
+"7380773849:tx": {
+"n": "Coruscant Guard",
+"sig": "e3ea81cb7051"
+},
+"7424360283:b.tx": {
+"n": "Bo-Katan Kryze, Princess in Exile",
+"sig": "5738541c5c6d"
+},
+"7501988286:tx": {
+"n": "Death Star Plans",
+"sig": "4b10d5c26147"
+},
+"775347605:tx": {
+"n": "Chirrut Îmwe, Blind, but not Deaf",
+"sig": "d99c0ab27630"
+},
+"7877015324:tx": {
+"n": "Salvaged Blaster",
+"sig": "4006ed6f0ce3"
+},
+"7924461681:tx": {
+"n": "Leia Organa, Pilots, To Your Stations",
+"sig": "cfe60be39b7b"
+},
+"802973415:tx": {
+"n": "Outflank",
+"sig": "3ddb37866b2b"
+},
+"8055390529:tx": {
+"n": "Traitorous",
+"sig": "e6c7fc163b6d"
+},
+"8193186349:tx": {
+"n": "Zuckuss, Dangerous",
+"sig": "a766ee9f44cc"
+},
+"8294130780:tx": {
+"n": "Gladiator Star Destroyer",
+"sig": "359fbfb8937a"
+},
+"8327910265:tx": {
+"n": "Energy Conversion Lab",
+"sig": "f3399ed8cf20"
+},
+"8371755043:tx": {
+"n": "Neel, The Cutest Boy",
+"sig": "214c0c573961"
+},
+"8705682181:tx": {
+"n": "Canto Bight Security",
+"sig": "451308868f46"
+},
+"8734471238:tx": {
+"n": "Stay on Target",
+"sig": "598663869bc2"
+},
+"8780923793:b.tx": {
+"n": "Luthen Rael, Don't You Want to Fight For Real?",
+"sig": "81cd235188b9"
+},
+"8780923793:tx": {
+"n": "Luthen Rael, Don't You Want to Fight For Real?",
+"sig": "d1978c252f53"
+},
+"8819729767:tx": {
+"n": "You Hold This",
+"sig": "acf7487e095c"
+},
+"8906788860:tx": {
+"n": "Hold For Questioning",
+"sig": "ca8b096bdc28"
+},
+"8918765832:tx": {
+"n": "Chewbacca, Loyal Companion",
+"sig": "82be4e42ffeb"
+},
+"8965564231:tx": {
+"n": "Breach",
+"sig": "a30e9c891548"
+},
+"9069708911:tx": {
+"n": "Canyon Frontrunner",
+"sig": "2ed8b82a9300"
+},
+"9117601313:b.tx": {
+"n": "Darth Sidious, There Is No Mercy",
+"sig": "4739eb27cb32"
+},
+"9117601313:tx": {
+"n": "Darth Sidious, There Is No Mercy",
+"sig": "edf469a54832"
+},
+"9184947464:tx": {
+"n": "There Is No Escape",
+"sig": "8a60fa76b058"
+},
+"92239541:b.tx": {
+"n": "Avar Kriss, Marshal of Starlight",
+"sig": "3b9bd9dbe7e9"
+},
+"9261531867:tx": {
+"n": "Emperor Palpatine, According to My Design",
+"sig": "0fe4663be00b"
+},
+"9315814672:b.tx": {
+"n": "Bo-Katan Kryze, Reclaiming Mandalore",
+"sig": "32a2c4a9f311"
+},
+"9369725899:tx": {
+"n": "Yoda, Trickster in Exile",
+"sig": "26a7eb2fa3e9"
+},
+"9505461983:tx": {
+"n": "Princess Leia, On a Diplomatic Mission",
+"sig": "dc98697a6e8d"
+},
+"9629363501:tx": {
+"n": "Tatooine Repulsor Train",
+"sig": "4c1de3b7ef08"
+},
+"9647945674:tx": {
+"n": "Zeb Orrelios, Headstrong Warrior",
+"sig": "bcc0844712f9"
+},
+"9671644417:tx": {
+"n": "“Staccato Lightning” Repeater",
+"sig": "7add72b18d64"
+},
+"9784392862:tx": {
+"n": "Boba Fett, Family Found",
+"sig": "dcfead65bc2b"
+},
+"9853778959:tx": {
+"n": "Osha, Haunted By Her Past",
+"sig": "36f000518cf5"
+}
+}
