@@ -88,7 +88,7 @@ for(const r of T.zoneList('s0','resource')) T.setCard(r,{ex:true}); await AP(70)
 const tok0=Object.values(T.GAME.seats.s0.cards).filter(x=>x.tok==='beast').length; await AP(40); out.push(ok(Object.values(T.GAME.seats.s0.cards).filter(x=>x.tok==='beast').length-tok0===Math.floor(T.zoneList('s0','resource').length/3),'Migrate: a Beast per 3 resources'));
 for(const r of T.zoneList('s0','resource')) T.setCard(r,{ex:false}); await AP(33); tr=TRK('asknum'); if(tr) await RSV(tr,'2'); out.push(ok(Object.values(T.GAME.seats.s1.cards).filter(x=>x.tok==='droid').length===2&&Object.values(T.GAME.seats.s0.cards).filter(x=>x.tok==='clone').length===2,'The Clone Wars: pay 2, 2 Clones and 2 Droids'));
 // Curious Flock / Emergency / Force Lightning
-const CF=PUT('s0','s0-cf',BM,'ground'); await AP(79,null,CF); tr=TRK('asknum'); if(tr) await RSV(tr,'3'); out.push(ok(X(CF).xp===3,'Curious Flock: 3 Experience for 3 paid'));
+for(const t of T.pendingTrigs()) T.clearTrig(t.id); T.sp('s0',{credits:0}); const CF=PUT('s0','s0-cf',BM,'ground'); await AP(79,null,CF); tr=TRK('asknum'); if(tr) await RSV(tr,'3'); out.push(ok(X(CF).xp===3,'Curious Flock: 3 Experience for 3 paid'));
 for(const r of T.zoneList('s0','resource')) T.setCard(r,{ex:false}); await AP(9,'s0-b'); tr=TRK('asknum'); if(tr) await RSV(tr,'2'); out.push(ok(X('s0-b').xp===2,'Emergency Powers: 2 Experience'));
 PUT('s1','s1-fl',WA,'ground'); T.applyFx2('s0',{k:'flight',it:'s1-fl'},null,'FL','s0-x'); await W(100); tr=TRK('asknum'); if(tr) await RSV(tr,'2'); out.push(ok(D('s1-fl')===4,'Force Lightning: 2 damage per resource'));
 // Intimidator credits
