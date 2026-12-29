@@ -506,7 +506,7 @@ function voiceHTML() {
 
 // ---------- disclaimer, age rule and privacy ----------
 const TERMS_V = '2026-12-29'; // change it when the text below changes in a way that players must accept again
-const CONTACT = ''; // an email address for privacy questions and conduct reports. Empty: the pages say there isn't one yet.
+const CONTACT = 'billabongbuddies.tv@gmail.com'; // an email address for privacy questions and conduct reports. Empty: the pages say there isn't one yet.
 // The public lobby is built but switched off (Scotty, 2026-12-29). Set LOBBY_OPEN to true to open it, and change TERMS_V, because the disclaimer then covers strangers.
 const LOBBY_OPEN = false;
 const LOBBY_ON = LOBBY_OPEN || (['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('lobby')); // ?lobby=1 for the tests
@@ -545,7 +545,7 @@ function legalHTML() {
   ${LOBBY_ON ? '<li><b>Shared with the lobby:</b> for a public table, its name, code, seats and your player name. One player’s browser at a time runs the lobby list.</li>' : ''}
   <li><b>IP address:</b> people at your table${LOBBY_ON ? ' and the player running the lobby' : ''} can find out yours, because browsers connect directly. The services that load the site and set up connections also receive it: GitHub Pages (hosting), PeerJS Cloud (introductions) and Google and Twilio (connection helpers). They have their own privacy policies.</li>
   <li><b>Questions:</b> ${CONTACT ? `write to ${ext('mailto:' + CONTACT, CONTACT)}.` : 'there is no private contact address yet.'}</li></ul>
-  <p class="muted">Last updated 29 December 2026.</p></div>`;
+  <p class="muted">Last updated 30 December 2026.</p></div>`;
 }
 function viewLegal() { return `<div class="page"><div class="card">${legalHTML()}</div></div>`; }
 
