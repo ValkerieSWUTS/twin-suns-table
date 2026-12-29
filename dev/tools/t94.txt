@@ -1,0 +1,50 @@
+const out=[]; const ok=(c,m,x)=>out.push((c?'ok ':'FAIL ')+m+(c?'':' '+JSON.stringify(x??null))); const X=i=>T.inst(i); T.AIS.paused=true;
+const base=s=>Object.keys(T.GAME.seats[s].cards).find(i=>X(i).z==='base'), ldr=s=>Object.keys(T.GAME.seats[s].cards).find(i=>X(i).z==='leader');
+const seats=Object.keys(T.GAME.seats), clr=async()=>{ CLR(); for(const s of seats) T.sp(s,{cards:{[base(s)]:{d:5}}}); T.mp({cpick:null,cpq:[],amba:null,nextAtk:null}); T.UI.mode=null; T.UI.atkBonus=null; await W(60); };
+const go=(a,t,o={})=>{ const s=T.simAttack(a,t); T.startAttack(a,t,{ap:s.ap,dp:s.dp,ow:s.ow,sab:s.sab,...o}); };
+const EBD=F('Echo Base Defender'), M=F('Battlefield Marine'), VG=V('Ground'), VS=V('Space');
+// the printed keywords, read here without the engine's own reader
+const KW=['Sentinel','Saboteur','Overwhelm','Grit','Hidden','Shielded','Ambush','Support','Raid','Restore','Exploit','Bolster'];
+const printed=tx=>{ const r={}; for(const raw of String(tx||'').split('\n')){ const l=raw.replace(/\([^)]*\)/g,'').replace(/\([^)]*$/,'').trim().replace(/\.$/,''); const ps=l.split(/,\s*/); if(!l||!ps.every(p=>/^(Sentinel|Saboteur|Overwhelm|Grit|Hidden|Shielded|Ambush|Support|(Raid|Restore|Exploit|Bolster) \d+)$/.test(p.trim()))) continue; for(const p of ps){ const [k,n]=p.trim().split(' '); r[k]=(r[k]||0)+(n?+n:1); } } return r; };
+const units=C.filter(c=>c.t==='Unit'), arz=c=>(c.ar||['Ground'])[0].toLowerCase(), opp=z=>z==='ground'?VG:VS;
+const bad={}, cnt={}; const note=(k,good,n)=>{ cnt[k]=(cnt[k]||0)+1; if(!good)(bad[k]=bad[k]||[]).push(n); };
+// ---- every unit: one of each on the board ----
+await clr();
+const chk=(id,c,want,z)=>{ const d=T.def(X(id)), nm=c.n+(c.s?', '+c.s:'');
+ for(const k in want){ if(k==='Exploit'||k==='Bolster') continue; note(k,T.hasKw(d,k),nm); if(k==='Raid'||k==='Restore') note(k+' number',T.kwNum(d,k,id)>=want[k],nm); }
+ if(want.Sentinel){ const e='s1-e', f='s0-f'; const r=T.targets('s1-e'), w1=T.whyIllegal(e,base('s0')), w2=T.whyIllegal(e,f), w3=T.whyIllegal(e,id); note('Sentinel binds attackers',r.includes(id)&&!r.includes(base('s0'))&&!r.includes(f)&&/Sentinel/.test(w1||'')&&/Sentinel/.test(w2||'')&&!w3,[nm,r,w1,w2,w3]); const b0=X(base('s0')).d; T.startAttack(e,base('s0'),{ap:3,dp:0}); note('Sentinel stops the attack itself',X(base('s0')).d===b0&&!X(e).ex&&!T.GAME.meta.patk,nm); }
+ if(want.Grit){ const p0=T.stats(id).p; T.setCard(id,{d:1}); note('Grit adds power',T.stats(id).p===p0+1||T.simAttack(id,'s1-e').ap>=p0+1,nm); T.setCard(id,{d:0}); }
+ if(want.Raid) { note('Raid adds power',T.simAttack(id,base('s1')).ap>=T.stats(id).p+want.Raid,[nm,T.simAttack(id,base('s1')).ap,T.stats(id).p,want.Raid]); }
+ if(want.Overwhelm) note('Overwhelm in the attack',!!T.simAttack(id,'s1-e').ow||T.targets(id).length===0,nm);
+ if(want.Saboteur){ T.sp('s1',{cards:{'s1-sen':{z,arn:null}}}); note('Saboteur ignores Sentinel',T.targets(id).includes(base('s1'))||/can.t attack/i.test(c.tx||c.b?.tx||''),nm); T.sp('s1',{cards:{'s1-sen':{z:'gone'}}}); }
+ if(want.Hidden){ T.setCard(id,{pr:T.GAME.meta.round,ent:null}); note('Hidden the phase it is played',!!T.whyIllegal('s1-e',id)||!!want.Sentinel,nm); T.setCard(id,{pr:null}); note('Hidden ends later',T.targets('s1-e').includes(id),nm); }
+};
+PUT('s1','s1-sen',EBD,'gone'); T.mp({round:3});
+for(const z of ['ground','space']){ PUT('s1','s1-e',opp(z),z); PUT('s0','s0-f',opp(z),z); await W(30);
+ for(const c of units){ if(arz(c)!==z) continue; const want=printed(c.tx); if(!Object.keys(want).length) continue; PUT('s0','s0-x',c,z,{pr:null}); chk('s0-x',c,want,z); }
+ T.sp('s0',{cards:{'s0-x':{z:'gone'}}}); await W(30); }
+// ---- every leader's unit side ----
+for(const c of C.filter(c=>c.t==='Leader'&&c.b)){ const want=printed(c.b.tx); if(!Object.keys(want).length) continue; const z=((c.b.ar?.length?c.b.ar:c.ar?.length?c.ar:['Ground'])[0]).toLowerCase(); PUT('s1','s1-e',opp(z),z); PUT('s0','s0-f',opp(z),z); T.sp('s0',{cards:{'s0-x':{c:c.id,z,side:'U',k:T.nk(),ex:false,d:0,pr:null}}}); chk('s0-x',c,want,z); }
+// ---- Exploit: the full printed number is offered ----
+await clr(); for(let i=0;i<5;i++) PUT('s0','s0-m'+i,M,'ground');
+for(const c of C){ const n=printed(c.tx).Exploit; if(!n) continue; PUT('s0','s0-x',c,'hand'); note('Exploit number',T.exploitN('s0',T.def(X('s0-x')),'s0-x')===n,[c.n,n,T.exploitN('s0',T.def(X('s0-x')),'s0-x')]); }
+// ---- Shielded, Ambush and Support when played ----
+for(const c of units){ const w=printed(c.tx); if(!w.Shielded&&!w.Ambush&&!w.Support) continue; CLR(); T.mp({cpick:null,cpq:[]}); for(const s of seats) T.sp(s,{cards:{[base(s)]:{d:5}}}); PUT('s1','s1-g',VG,'ground'); PUT('s1','s1-s',VS,'space'); PUT('s0','s0-g',VG,'ground'); PUT('s0','s0-sp',VS,'space'); PUT('s0','s0-x',c,'hand'); RES('s0',12); T.playCard('s0-x',0,0); await W(5); const l=T.pendingTrigs().filter(t=>t.src==='s0-x').map(t=>t.lab);
+ if(w.Shielded) note('Shielded gives a Shield',X('s0-x').sh>=1,c.n); if(w.Ambush) note('Ambush offered',l.some(x=>/^Ambush/.test(x)),[c.n,c.s,l]); if(w.Support) note('Support offered',l.some(x=>/^Support/.test(x)),[c.n,c.s,l]); }
+for(const k in cnt) ok(!bad[k],`${k}: all ${cnt[k]} cards`,(bad[k]||[]).slice(0,6));
+ok(cnt.Sentinel>100&&cnt['Exploit number']>=22,'the lists are complete',cnt);
+// ---- Echo Base Defender, by real clicks ----
+await clr(); T.mp({active:'s0',round:3}); PUT('s1','s1-ebd',EBD,'ground'); PUT('s1','s1-o',M,'ground'); PUT('s1','s1-sp',VS,'space'); PUT('s0','s0-a',M,'ground'); PUT('s0','s0-v',VS,'space'); await W(300);
+const click=async i=>{ T.clickCard(i); await W(200); };
+T.UI.mode={kind:'attack',iid:'s0-a'}; const d0=X(base('s1')).d; await click(base('s1')); ok(T.UI.mode?.kind==='attack'&&/Echo Base Defender/.test(document.body.innerText)&&X(base('s1')).d===d0&&!X('s0-a').ex,'clicking the base past Echo Base Defender does nothing'); await click('s1-o'); ok(!X('s0-a').ex&&!T.GAME.meta.patk,'so does clicking the unit beside it'); ok(!BTN(/Attack anyway/),'there is no “Attack anyway”');
+await click('s1-ebd'); BTN(/^(Resolve|Attack)/); await W(900); ok(X('s1-ebd').d===3||X('s1-ebd').z==='discard','attacking Echo Base Defender works',X('s1-ebd'));
+ok(T.targets('s0-v').includes(base('s1')),'a space unit isn’t held by a ground Sentinel'); ok(!T.whyIllegal('s0-v',base('s1')),'… and may attack the base');
+// Hidden or "can't be attacked" doesn't switch Sentinel off; another player isn't protected
+await clr(); T.mp({round:3}); PUT('s1','s1-ebd',EBD,'ground',{akw:'Hidden',pr:3}); PUT('s0','s0-a',M,'ground'); ok(T.targets('s0-a').includes('s1-ebd')&&!T.targets('s0-a').includes(base('s1')),'Sentinel with Hidden still has to be attacked',T.targets('s0-a'));
+T.setCard('s1-ebd',{akw:null,ex:true}); ok(!T.targets('s0-a').includes(base('s1')),'an exhausted Sentinel still guards');
+T.setCard('s0-a',{akw:'Saboteur'}); ok(T.targets('s0-a').includes(base('s1')),'Saboteur ignores it');
+// ---- a leader deployed and a token created set off Bolster ----
+const LUKE=units.find(c=>printed(c.tx).Bolster); if(LUKE){ await clr(); PUT('s0','s0-b',LUKE,arz(LUKE)); T.createToken('s0','clone',1); await W(300); ok(T.pendingTrigs().some(t=>/^Bolster/.test(t.lab)),'Bolster sees a new token',TR()); T.mp({trig:null}); T.deployLeader(ldr('s0')); await W(300); ok(T.pendingTrigs().some(t=>/^Bolster/.test(t.lab)),'Bolster sees a deployed leader',TR()); T.setCard(ldr('s0')||Object.keys(T.GAME.seats.s0.cards).find(i=>X(i).side==='U'),{side:'L',z:'leader'}); }
+// ---- Ambush first, another ability of the same card still waiting ----
+await clr(); T.mp({round:3}); PUT('s1','s1-g',VG,'ground'); PUT('s0','s0-x',M,'ground',{ex:true}); T.mp({amba:{a:'s0-x',k:T.phaseKey()}}); T.setCard('s0-x',{ex:false}); T.fire([{src:'s0-x',n:'Test',lab:'When Played',body:'You may deal 1 damage to a unit.'}],'s0'); await W(150); T.UI.mode={kind:'attack',iid:'s0-x',amb:true,noBase:true}; await click('s1-g'); BTN(/^(Resolve|Attack)/); await W(700); ok(X('s0-x').ex&&(X('s1-g').d>0||X('s1-g').z==='discard'),'an Ambush attack goes ahead while another ability waits',[X('s0-x').ex,X('s1-g')]);
+return out.join('\n');
