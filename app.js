@@ -357,7 +357,7 @@ async function netCreate(name, max, deckId, pub) {
   NET.close(); const code = tableCode();
   try { NET.peer = await NET.newPeer(peerIdFor(code)); } catch (e) { return netError(e); }
   NET.host = true; NET.code = code; const st = NET.store = new NetStore(); netListen();
-  const gid = code; const meta = { name: wire(name || 'Twin Suns table').slice(0, 40), host: ME.id, max, pub: !!pub, status: 'lobby', created: Date.now(), seats: { s0: { uid: ME.id, name: wire(ME.name), pid: NET.peer.id } }, phase: 'lobby', round: 0, cnt: { initiative: null, blast: null, plan: null } };
+  const gid = code; const meta = { name: wire(name || 'Twin Suns table').slice(0, 40), host: ME.id, max, pub: !!pub, mic: LOBBY_ON && micWish(), status: 'lobby', created: Date.now(), seats: { s0: { uid: ME.id, name: wire(ME.name), pid: NET.peer.id } }, phase: 'lobby', round: 0, cnt: { initiative: null, blast: null, plan: null } };
   st.docs[P.seat(gid, 's0')] = wire(clone(seatDocFromDeck('s0', d))); st.docs[P.log(gid)] = { e: {} }; st.docs[P.meta(gid)] = meta; st.docs[P.voice(gid)] = { m: {} };
   GAME_RETURN = 'play'; await openGame(gid, st, true);
   try { history.replaceState(null, '', '#join-' + code); } catch { }
@@ -392,7 +392,7 @@ function guestMay(conn, m) {
   if (m.p === P.log(gid)) { if (m.t !== 'patch' || !isObj(m.o.e)) return false; for (const k in m.o.e) { const x = m.o.e[k]; if (!Array.isArray(x)) return false; if (x[3] || !own) { x[1] = own || null; x[2] = String(x[2]).slice(0, 400); if (!own) x[3] = 1; } } return true; }
   if (m.p === P.voice(gid)) { if (m.t !== 'patch' || !isObj(m.o.m)) return false; for (const k in m.o.m) if (k !== conn.peer) delete m.o.m[k]; return Object.keys(m.o.m).length > 0; }
   if (!own) return false;
-  if (m.p === P.meta(gid)) { if (m.t !== 'patch') return false; for (const k of ['host', 'pub', 'max', 'name', 'created']) delete m.o[k]; if ('seats' in m.o) { if (isObj(m.o.seats) && own in m.o.seats && m.o.seats[own] === null && meta.status === 'lobby') m.o.seats = { [own]: null }; else delete m.o.seats; } return Object.keys(m.o).length > 0; }
+  if (m.p === P.meta(gid)) { if (m.t !== 'patch') return false; for (const k of ['host', 'pub', 'mic', 'max', 'name', 'created']) delete m.o[k]; if ('seats' in m.o) { if (isObj(m.o.seats) && own in m.o.seats && m.o.seats[own] === null && meta.status === 'lobby') m.o.seats = { [own]: null }; else delete m.o.seats; } return Object.keys(m.o).length > 0; }
   return true;
 }
 // a stranger who left before the start doesn't keep a public seat
@@ -507,6 +507,9 @@ function voiceHTML() {
 // ---------- disclaimer, age rule and privacy ----------
 const TERMS_V = '2026-12-29'; // change it when the text below changes in a way that players must accept again
 const CONTACT = ''; // an email address for privacy questions and conduct reports. Empty: the pages say there isn't one yet.
+// The public lobby is built but switched off (Scotty, 2026-12-29). Set LOBBY_OPEN to true to open it, and change TERMS_V, because the disclaimer then covers strangers.
+const LOBBY_OPEN = false;
+const LOBBY_ON = LOBBY_OPEN || (['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('lobby')); // ?lobby=1 for the tests
 const SITE_V = (document.querySelector('script[src*="app.js"]')?.src.match(/v=(\d+)/) || [])[1] || 'dev';
 const termsOK = () => !WEB || ls.get('ts-terms', null)?.v === TERMS_V;
 const myKey = () => { let k = ls.get('ts-key', null); if (!k) { k = rid(20); ls.set('ts-key', k); } return k; };
@@ -518,8 +521,8 @@ function askTerms(then) {
   modal(`<h3>Before you play online</h3><ul class="rules">
   <li><b>Unofficial.</b> ${AFFIL}</li>
   <li><b>16 or older.</b> Online tables have live chat and voice with other people, so this site’s own rule is that you must be at least 16 to use them. Australia’s social media minimum age is also 16; the ${WEB ? 'full disclaimer' : 'disclaimer'} explains how the two relate.</li>
-  <li><b>You may meet strangers.</b> Nobody watches the public lobby, tables, chat or voice. Don’t share personal details. You can mute a player, and the host can remove one.</li>
-  <li><b>Your internet address is visible.</b> Browsers connect to each other directly, so the other people at your table, and the player whose browser runs the lobby, can find out your IP address.</li>
+  <li><b>${LOBBY_ON ? 'You may meet strangers.' : 'Nobody moderates tables.'}</b> ${LOBBY_ON ? 'Nobody watches the public lobby, tables, chat or voice.' : 'Anyone with a table’s link can join it, and nobody watches the chat or voice.'} Don’t share personal details. You can mute a player, and the host can remove one.</li>
+  <li><b>Your internet address is visible.</b> Browsers connect to each other directly, so the other people at your table${LOBBY_ON ? ', and the player whose browser runs the lobby,' : ''} can find out your IP address.</li>
   <li><b>For fun only.</b> There is no referee server, so someone with technical skill could cheat. No prizes, stakes or betting.</li></ul>
   <label class="chk"><input type="checkbox" class="tchk"> I’m 16 or older</label>
   <label class="chk"><input type="checkbox" class="tchk"> I’ve read this and agree to the disclaimer and house rules</label>
@@ -530,7 +533,7 @@ function legalHTML() {
   return `<div class="rules legal"><h2>Disclaimer</h2>
   <h3>Unofficial fan project</h3><p>${AFFIL} Star Wars: Unlimited, its card text, card images and symbols belong to their owners, including Lucasfilm Ltd. and Fantasy Flight Games. The site is free. It takes no payments, donations or advertising.</p>
   <h3>No warranty</h3><p>The site is provided as it is. Rules and card effects are automated by fans and can be wrong, and tables can drop out. The official rules and card database decide. Nothing in this disclaimer limits rights you have under the Australian Consumer Law or other laws that can’t be excluded.</p>
-  <h3>Minimum age: 16 for online play</h3><p>You must be at least 16 to use the public lobby, online tables, chat or voice. This is the site’s own rule. The site asks you to confirm your age; it does not check it. The Playtester, My Decks, Cards and Rules pages have no contact with other people and are open to everyone.</p>
+  <h3>Minimum age: 16 for online play</h3><p>You must be at least 16 to use ${LOBBY_ON ? 'the public lobby, ' : ''}online tables, chat or voice. This is the site’s own rule. The site asks you to confirm your age; it does not check it. The Playtester, My Decks, Cards and Rules pages have no contact with other people and are open to everyone.</p>
   <h3>Australia’s social media minimum age</h3><p>Since 10 December 2025, the Online Safety Act 2021 (Cth) has required age-restricted social media platforms to take reasonable steps to stop people under 16 from having accounts. The duty and the penalties fall on platforms, not on young people or their parents.</p>
   <p>${ext('https://www.legislation.gov.au/F2025L00889/latest/text', 'Rules made under that Act')} leave out services whose sole or primary purpose is to let people play online games with other people. This site exists to play a card game with other people. It has no accounts, profiles, followers or feeds, and chat and voice are there to support the game. The eSafety Commissioner has not assessed this site, so this describes the site and the published rules. It is not a ruling or legal advice.</p>
   <p>Read more from the ${ext('https://www.esafety.gov.au/about-us/industry-regulation/social-media-age-restrictions/faqs', 'eSafety Commissioner')}. If you live outside Australia, your country may have its own age rules, and you must follow those too.</p>
@@ -539,8 +542,8 @@ function legalHTML() {
   <h2>Privacy</h2><ul><li><b>No accounts, ads or tracking.</b> The site has no server or database of its own.</li>
   <li><b>In your browser:</b> your player name, decks, settings, a random player ID and key, the date you agreed to this notice, and the game you last hosted or playtested. Clearing this site’s data in your browser deletes them.</li>
   <li><b>Shared with your table:</b> your player name, random ID, deck, moves, chat and, if you join it, your voice. The host’s browser keeps the table, chat included. Voice isn’t recorded by the site, but nothing can stop another person from recording.</li>
-  <li><b>Shared with the lobby:</b> for a public table, its name, code, seats and your player name. One player’s browser at a time runs the lobby list.</li>
-  <li><b>IP address:</b> people at your table and the player running the lobby can find out yours, because browsers connect directly. The services that load the site and set up connections also receive it: GitHub Pages (hosting), PeerJS Cloud (introductions) and Google and Twilio (connection helpers). They have their own privacy policies.</li>
+  ${LOBBY_ON ? '<li><b>Shared with the lobby:</b> for a public table, its name, code, seats and your player name. One player’s browser at a time runs the lobby list.</li>' : ''}
+  <li><b>IP address:</b> people at your table${LOBBY_ON ? ' and the player running the lobby' : ''} can find out yours, because browsers connect directly. The services that load the site and set up connections also receive it: GitHub Pages (hosting), PeerJS Cloud (introductions) and Google and Twilio (connection helpers). They have their own privacy policies.</li>
   <li><b>Questions:</b> ${CONTACT ? `write to ${ext('mailto:' + CONTACT, CONTACT)}.` : 'there is no private contact address yet.'}</li></ul>
   <p class="muted">Last updated 29 December 2026.</p></div>`;
 }
@@ -580,13 +583,13 @@ const LOBBY_ID = 'twinsuns-lobby-1', LOB_BEAT = 5000, LOB_STALE = 16000, LOB_MAX
 const lobWait = ms => new Promise(r => setTimeout(r, ms));
 function lobTable(t) {
   if (!isObj(t) || !/^[A-Z0-9]{6}$/.test(t.code)) return null; const n = (v, a, b) => Math.max(a, Math.min(b, Math.floor(+v) || a)), tx = (v, k, d) => wire(String(v ?? '')).replace(/[\u0000-\u001f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '').trim().slice(0, k) || d;
-  return { code: t.code, name: tx(t.name, 40, 'Twin Suns table'), host: tx(t.host, 30, 'Player'), max: n(t.max, 2, 4), n: n(t.n, 1, 4), bots: n(t.bots, 0, 3) };
+  return { code: t.code, name: tx(t.name, 40, 'Twin Suns table'), host: tx(t.host, 30, 'Player'), max: n(t.max, 2, 4), n: n(t.n, 1, 4), bots: n(t.bots, 0, 3), mic: t.mic === true };
 }
 const LOB = {
   on: false, gen: 0, state: 'off', me: null, hubPeer: null, link: null, conns: new Map(), tables: new Map(), list: [], online: 0, last: 0, sent: '', sentAt: 0, bcT: 0, hide: new Set(),
   // on while someone looks at the lobby, or has a public table waiting for players
-  want() { if (!WEB || !termsOK()) return false; if (document.hidden && matchMedia('(hover: none)').matches) return false; return (VIEW === 'play' && !GAME && !UI.joinCode) || !!this.mineTable(); },
-  mineTable() { const m = NET.host && GAME?.net && GAME.meta; if (!m || !m.pub || m.status !== 'lobby') return null; const s = SEATS.filter(x => m.seats?.[x]); return lobTable({ code: NET.code, name: m.name, host: ME.name, max: m.max, n: s.length, bots: s.filter(x => m.seats[x].bot).length }); },
+  want() { if (!LOBBY_ON || !WEB || !termsOK()) return false; if (document.hidden && matchMedia('(hover: none)').matches) return false; return (VIEW === 'play' && !GAME && !UI.joinCode) || !!this.mineTable(); },
+  mineTable() { const m = NET.host && GAME?.net && GAME.meta; if (!m || !m.pub || m.status !== 'lobby') return null; const s = SEATS.filter(x => m.seats?.[x]); return lobTable({ code: NET.code, name: m.name, host: ME.name, max: m.max, n: s.length, bots: s.filter(x => m.seats[x].bot).length, mic: !!m.mic }); },
   sync() { const w = this.want(); if (w && !this.on) this.start(); else if (!w && this.on) this.stop(); if (this.on) this.publish(); },
   start() { this.on = true; this.state = 'wait'; this.run(++this.gen); },
   stop() { this.on = false; this.gen++; this.state = 'off'; this.drop(); for (const k of ['me', 'hubPeer']) { try { this[k]?.destroy(); } catch { } this[k] = null; } this.list = []; this.online = 0; },
@@ -636,15 +639,19 @@ function lobbyHTML() {
   if (LOB.state === 'fail') return '<p class="err">The lobby can’t be reached right now. It keeps trying. Private tables and links may still work.</p>';
   if (LOB.state !== 'on') return '<p class="muted">Connecting to the lobby…</p>';
   const a = lobOpen().sort((x, y) => (x.n >= x.max) - (y.n >= y.max) || y.n - x.n);
-  return `<p class="muted">${LOB.online === 1 ? 'You’re the only one here right now.' : `${LOB.online} people here now.`} ${a.length ? '' : 'No public tables are waiting. Press Quick match to open one, and others can join you.'}</p><div class="lob">${a.map(t => `<div class="g"><div><b>${esc(t.name)}</b><br><span class="muted">Host: ${esc(t.host)} · ${t.n} of ${t.max} seats taken${t.bots ? ` (${t.bots} AI)` : ''}</span></div><div class="row">${t.n >= t.max ? '<span class="pill">Full</span>' : `<button class="pri" data-act="lobjoin" data-c="${esc(t.code)}" aria-label="Join ${esc(t.name)}">Join</button>`}<button class="sm" data-act="lobhide" data-c="${esc(t.code)}" aria-label="Hide ${esc(t.name)}">Hide</button></div></div>`).join('')}</div>`;
+  return `<p class="muted">${LOB.online === 1 ? 'You’re the only one here right now.' : `${LOB.online} people here now.`} ${a.length ? '' : 'No public tables are waiting. Press Quick match to open one, and others can join you.'}</p><div class="lob">${a.map(t => `<div class="g"><div><b>${esc(t.name)}</b><br><span class="muted">Host: ${esc(t.host)} · ${t.n} of ${t.max} seats taken${t.bots ? ` (${t.bots} AI)` : ''}</span><br>${micPill(t.mic)}</div><div class="row">${t.n >= t.max ? '<span class="pill">Full</span>' : `<button class="pri" data-act="lobjoin" data-c="${esc(t.code)}" aria-label="Join ${esc(t.name)}">Join</button>`}<button class="sm" data-act="lobhide" data-c="${esc(t.code)}" aria-label="Hide ${esc(t.name)}">Hide</button></div></div>`).join('')}</div>`;
 }
-function lobbyCard(name) { return `<div class="card" id="lobby"><h2>Public lobby</h2><div class="row" style="margin:10px 0">${name}<label>Your deck<select id="ldeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label><button class="pri" data-act="lobquick">Quick match</button></div><div id="lobbox">${lobbyHTML()}</div></div>`; }
+// the host's wish about microphones. It's a preference only: nobody is kept out, and voice stays each player's own choice.
+const micWish = () => !!ls.get('ts-mic', false);
+const micBox = () => `<label class="chk"><input type="checkbox" class="micchk" ${micWish() ? 'checked' : ''}> I’d like players to use a microphone</label>`;
+const micPill = on => `<span class="pill">${on ? '🎙 Microphone preferred' : '💬 No microphone needed'}</span>`;
+function lobbyCard(name) { return `<div class="card" id="lobby"><h2>Public lobby</h2><div class="row" style="margin:10px 0">${name}<label>Your deck<select id="ldeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label><button class="pri" data-act="lobquick">Quick match</button></div>${micBox()}<div id="lobbox">${lobbyHTML()}</div></div>`; }
 // join the public table that is closest to full, or open one
 async function quickMatch() {
   saveName(); if (!ME.name) { toast('Enter your name first'); return $('#myname')?.focus(); } if (!termsOK()) return askTerms(quickMatch);
   const dk = $('#ldeck').value; ls.set('ts-lastdeck', dk); LOB.sync(); for (let i = 0; i < 24 && LOB.state !== 'on' && LOB.state !== 'fail'; i++) await lobWait(500);
   if (VIEW !== 'play' || GAME) return; if (LOB.state !== 'on') return toast('The lobby can’t be reached right now. Try again in a minute.', 6000);
-  const t = lobOpen().filter(x => x.n < x.max).sort((x, y) => y.n - x.n)[0];
+  const t = lobOpen().filter(x => x.n < x.max).sort((x, y) => (y.mic === micWish()) - (x.mic === micWish()) || y.n - x.n)[0];
   return t ? netJoin(t.code, dk) : netCreate(`${ME.name}’s table`, 4, dk, true);
 }
 
@@ -5886,11 +5893,11 @@ function viewPlayWeb() {
   const code = UI.joinCode || '';
   const name = `<label>Your name<input id="myname" maxlength="30" value="${esc(ME.name)}" placeholder="What friends see"></label>`;
   const sv = NET.saved(), svm = sv && sv.docs[P.meta(sv.code)]; const back = sv ? `<div class="card" style="border-color:var(--sun)"><h3>Your table is saved</h3><p class="muted">${esc(svm?.name || 'Twin Suns table')}, code ${esc(sv.code)}${svm?.round ? `, round ${esc(svm.round)}` : ''}. Reopen it to carry on where you stopped. The other players use the same link.</p><p><button class="pri" data-act="netreopen">Reopen table</button> <button data-act="netforget">Delete it</button></p></div>` : '';
-  return `<div class="page">${hero('Play Twin Suns with friends', 'Meet other players in the public lobby, or open a private table for 2 to 4 friends. No accounts: the browser of the player who opens a table hosts it.')}
-  ${code ? '' : lobbyCard(name)}
+  return `<div class="page">${hero('Play Twin Suns with friends', LOBBY_ON ? 'Meet other players in the public lobby, or open a private table for 2 to 4 friends. No accounts: the browser of the player who opens a table hosts it.' : 'Open a table for 2 to 4 players, send the link, and talk over voice chat while you play. No accounts: your browser hosts the table.')}
+  ${code || !LOBBY_ON ? '' : lobbyCard(name)}
   <div class="grid2">${back}${code ? `<div class="card" style="border-color:var(--sun)"><h3>Join table ${esc(code)}</h3><div class="row" style="margin-top:10px">${name}<label>Your deck<select id="jdeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label></div>
   <p><button class="pri" data-act="netjoin">Join table</button> <button data-act="netwatch">Just watch</button></p><p class="muted">No deck yet? Open <a href="#decks">My Decks</a> and paste your SWUDB deck (JSON or text export), then come back to this link.</p></div>` : ''}
-  <div class="card"><h3>Create a table</h3><div class="row" style="margin-top:10px"><label>Who can join<select id="tpub"><option value="">Private: people with the link</option><option value="1">Public: listed in the lobby</option></select></label><label>Table name<input id="tname" maxlength="40" value="Twin Suns night"></label><label>Players<select id="tmax"><option>2</option><option>3</option><option selected>4</option></select></label><label>Your deck<select id="tdeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label></div>
+  <div class="card"><h3>Create a table</h3><div class="row" style="margin-top:10px">${LOBBY_ON ? '<label>Who can join<select id="tpub"><option value="">Private: people with the link</option><option value="1">Public: listed in the lobby</option></select></label>' : code ? '' : name}<label>Table name<input id="tname" maxlength="40" value="Twin Suns night"></label><label>Players<select id="tmax"><option>2</option><option>3</option><option selected>4</option></select></label><label>Your deck<select id="tdeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label></div>${LOBBY_ON ? micBox() : ''}
   <p><button class="${code ? '' : 'pri'}" data-act="create">Create table and get link</button></p><p class="muted">Keep your tab open while you play: your browser runs the table. Voice chat starts from the table once everyone is in.</p></div>
   ${code ? '' : `<div class="card"><h3>Got a code or link?</h3><div class="row" style="margin-top:10px"><label>Table code or link<input id="jcode" placeholder="e.g. K7QP2M"></label></div><p><button data-act="gojoin">Continue</button></p></div>`}</div></div>`;
 }
@@ -6023,7 +6030,7 @@ function centerHTML() {
   if (m.status === 'lobby') {
     return `<div class="center"><div><div class="phase">Waiting for players</div><div class="muted">${seats.length}/${esc(m.max)} seated: ${seats.map(s => esc(seatName(s))).join(', ')}</div></div>
     ${v ? `<label>My deck<select id="chdeck">${deckOptions()}</select></label><button data-act="chdeck">Switch deck</button>` : ''}
-    ${GAME.net ? `<div class="row"><span class="pill">${m.pub ? '🌐 Public: listed in the lobby' : '🔒 Private: only people with the link'}</span>${NET.host ? `<button class="sm" data-act="tpubtog">${m.pub ? 'Make private' : 'List in the public lobby'}</button>` : ''}</div>` : ''}
+    ${GAME.net && LOBBY_ON ? `<div class="row"><span class="pill">${m.pub ? '🌐 Public: listed in the lobby' : '🔒 Private: only people with the link'}</span>${NET.host ? `<button class="sm" data-act="tpubtog">${m.pub ? 'Make private' : 'List in the public lobby'}</button>` : ''}${micPill(m.mic)}${NET.host ? `<button class="sm" data-act="micwish">${m.mic ? 'Change to no microphone needed' : 'Change to microphone preferred'}</button>` : ''}</div>` : ''}
     ${lobbyBots(m)}
     ${isHost() ? `<button class="pri" data-act="start" ${seats.length < 2 ? 'title="You can start alone to test, but invite friends first"' : ''}>Start game</button>` : '<span class="muted">The host starts the game.</span>'}
     <button data-act="copylink">Copy table link</button><button data-act="leave">Leave</button></div>`;
@@ -6120,7 +6127,7 @@ function menuHTML() {
 function openMenu() { modal(menuHTML()); }
 function helpHTML() {
   return `<h3>How it works</h3><ul class="rules">
-  <li><b>Play</b>: join a table in the public lobby, or open your own and send the invite link. Up to 4 players sit. The host can fill empty seats with AI bots and pick their decks.</li>
+  <li><b>Play</b>: ${LOBBY_ON ? 'join a table in the public lobby, or open your own' : 'open a table'} and send the invite link. Up to 4 players sit. The host can fill empty seats with AI bots and pick their decks.</li>
   <li><b>Playtester</b>: play alone against 1 to 3 AI bots, or act for every seat yourself.</li>
   <li><b>My Decks</b>: import a deck from a SWUDB link or JSON. Decks are saved on this device.</li>
   <li>On your turn, take one action: play a card, attack, use an ability, or take a counter (Initiative, Blast, Plan). Click a card to read it and see what it can do.</li>
@@ -6441,6 +6448,7 @@ async function handle(a, el, e) {
     case 'lobhide': LOB.hide.add(el.dataset.c); return LOB.paint();
     case 'lobquick': return quickMatch();
     case 'tpubtog': if (!NET.host || GAME.meta.status !== 'lobby') return; mp({ pub: !GAME.meta.pub }); log(GAME.meta.pub ? 'The table is listed in the public lobby' : 'The table is private now'); LOB.sync(); return;
+    case 'micwish': if (!NET.host || GAME.meta.status !== 'lobby') return; ls.set('ts-mic', !GAME.meta.mic); mp({ mic: !GAME.meta.mic }); LOB.sync(); return;
     case 'players': return playersModal();
     case 'pmute': { const u = el.dataset.u; if (MUTED.has(u)) MUTED.delete(u); else MUTED.add(u); for (const [pid, a] of VOICE.audio) a.muted = mutedPid(pid); schedule(); return playersModal(); }
     case 'pkick': { if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Click again to remove'; return; } kickSeat(el.dataset.s); return playersModal(); }
@@ -6576,7 +6584,7 @@ async function handle(a, el, e) {
   }
 }
 document.addEventListener('input', e => { if (e.target.id === 'vs-ui') { VS.ui = +e.target.value; saveVS(); const v = $('#vs-uiv'); if (v) v.textContent = Math.round(VS.ui * 100) + '%'; } });
-document.addEventListener('change', e => { if (e.target.id === 'deckfile') return restoreDecks(e.target); if (e.target.classList?.contains('tchk')) { const b = $('#termsgo'); if (b) b.disabled = [...document.querySelectorAll('.tchk')].some(x => !x.checked); return; } if (e.target.id === 'bai' && GAME && isHost()) { ls.set('ts-ai', e.target.value); mp({ ai: e.target.value }); return; } if (e.target.id === 'sn') { const n = +e.target.value; ls.set('ts-sn', n); document.querySelectorAll('.sdd').forEach(l => l.hidden = +l.dataset.n >= n); return; } if (e.target.id === 'viewas' && GAME) { GAME.view = e.target.value; UI.sel = null; schedule(); } });
+document.addEventListener('change', e => { if (e.target.id === 'deckfile') return restoreDecks(e.target); if (e.target.classList?.contains('micchk')) { ls.set('ts-mic', e.target.checked); document.querySelectorAll('.micchk').forEach(x => x.checked = e.target.checked); return; } if (e.target.classList?.contains('tchk')) { const b = $('#termsgo'); if (b) b.disabled = [...document.querySelectorAll('.tchk')].some(x => !x.checked); return; } if (e.target.id === 'bai' && GAME && isHost()) { ls.set('ts-ai', e.target.value); mp({ ai: e.target.value }); return; } if (e.target.id === 'sn') { const n = +e.target.value; ls.set('ts-sn', n); document.querySelectorAll('.sdd').forEach(l => l.hidden = +l.dataset.n >= n); return; } if (e.target.id === 'viewas' && GAME) { GAME.view = e.target.value; UI.sel = null; schedule(); } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'cq') { e.preventDefault(); $('[data-act="csearch"]')?.click(); }
   if (e.key === 'Enter' && e.target.id === 'dq') { e.preventDefault(); $('[data-act="dsearch"]')?.click(); }
@@ -6655,6 +6663,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && GAME && UI
   try { applyView(); matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", applyView); } catch { }
   try { await loadData(); } catch (e) { $('#main').innerHTML = `<p class="loading err">Couldn’t load the card database: ${esc(e.message)}</p>`; return; }
   const ab = $('#artbtn'); if (ab) ab.textContent = UI.art ? 'Card art: on' : 'Card art: off';
+  if (WEB) ME.name = ls.get('ts-name', ''); // before the first drawing, or the name box starts as “You” and that gets saved
   const h = location.hash.slice(1); if (h.startsWith('join-')) UI.joinCode = h.slice(5).toUpperCase().replace(/[^A-Z0-9]/g, ''); VIEW = ['play', 'solo', 'decks', 'cards', 'rules', 'legal'].includes(h) ? h : 'play'; render();
   await initPlatform(); await Decks.init(); watchLobbies();
   const restore = async data => {

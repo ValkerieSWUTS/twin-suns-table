@@ -5,7 +5,8 @@ cd /root/tools
 LIST="$*"; [ -z "$LIST" ] && LIST=$(ls t*.js | sed 's/\.js$//' | sort -V | awk '{n=$0; sub(/^t/,"",n); sub(/[a-z]+$/,"",n); if (n+0 >= 21) print}')   # t1-t20 are early UI tests, not kept up
 bad=0; n=0
 for t in $LIST; do
-  o=$(timeout 400 node "$t.js" 2>&1); f=$(printf '%s\n' "$o" | grep -c -E '^(FAIL|THROW)|FAIL ' || true)
+  o=$(timeout 400 node "$t.js" 2>&1); rc=$?; f=$(printf '%s\n' "$o" | grep -c -E '^(FAIL|THROW)|FAIL ' || true)
+  [ "$rc" -ne 0 ] && { f=$((f+1)); o="$o"$'\n'"FAIL the test stopped early (exit $rc)"; }   # a crash used to count as a pass
   n=$((n+1)); [ "$f" -gt 0 ] && { bad=$((bad+1)); echo "$t fail=$f"; printf '%s\n' "$o" | grep -E 'FAIL|THROW' | head -5; } || echo "$t fail=0"
 done
 echo "TOTAL $((n-bad)) of $n passed"
