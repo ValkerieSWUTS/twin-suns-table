@@ -6,7 +6,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p /root/tools /root/sim /root/rep /root/scripts /root/build /root/data
 cp -r "$REPO"/dev/tools/. /root/tools/; cp -r "$REPO"/dev/sim/. /root/sim/; cp -r "$REPO"/dev/rep/. /root/rep/; cp -r "$REPO"/dev/scripts/. /root/scripts/
 # the site itself
-for f in index.html app.js style.css back.svg cards.json art.json printings.json samples.json peerjs.min.js; do cp "$REPO/$f" /root/build/; done
+for f in index.html app.js style.css back.webp cards.json art.json printings.json samples.json peerjs.min.js; do cp "$REPO/$f" /root/build/; done
 rm -rf /root/build/sp /root/build/fonts; cp -r "$REPO/sp" "$REPO/fonts" /root/build/
 mkdir -p /root/build/img
 # browser: the tests launch /usr/bin/google-chrome

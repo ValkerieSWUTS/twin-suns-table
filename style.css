@@ -342,23 +342,23 @@ button.danger{border-color:var(--red,#d9534f);color:var(--red,#ff8a80)}button.da
 /* ⟡ unique symbol */
 .uq { color: var(--amber, #e8b44a); font-weight: 700; padding: 0 1px; }
 /* card back on the deck, the resources and every face-down card; the counts sit at the bottom, clear of the picture */
-.pile:not(.disc),.res,.cd.back{background:#0a1c26 url(back.svg?v=1) center/100% 100% no-repeat}
+.pile:not(.disc),.res,.cd.back{background:#0a1c26 url(back.webp?v=1) center/100% 100% no-repeat}
 .pile:not(.disc){place-items:end center;padding:4px}
 .pile:not(.disc)>span{color:#fff;padding:2px 8px;border-radius:8px;background:rgba(8,16,24,.86);white-space:nowrap}
 .pile:not(.disc) b{display:inline;font-size:17px;margin-right:5px}
-.res{display:grid;grid-template-columns:auto auto;align-content:end;justify-content:center;align-items:baseline;gap:0;padding:4px;white-space:nowrap}
+.res{display:grid;grid-template-columns:auto auto;grid-template-rows:1fr auto;justify-content:center;align-items:baseline;gap:0;padding:4px;white-space:nowrap}
 .res>*{color:#fff}
 .res>.muted,.res>b{background:rgba(8,16,24,.86);font-size:12px;line-height:1.5;padding:0 6px}
-.res>.muted:first-child{grid-column:1/-1;border-radius:8px 8px 0 0}
-.res>b{font-size:16px;line-height:1.3;padding-right:0;border-radius:0 0 0 8px;align-self:stretch}
-.res>b+.muted{border-radius:0 0 8px 0;padding-left:4px;align-self:stretch;line-height:1.8}
+.res>.muted:first-child{grid-column:1/-1;align-self:start;justify-self:center;border-radius:8px}
+.res>b{font-size:16px;line-height:1.3;padding-right:0;border-radius:8px 0 0 8px;align-self:stretch}
+.res>b+.muted{border-radius:0 8px 8px 0;padding-left:4px;align-self:stretch;line-height:1.8}
 .res .resplayable{grid-column:1/-1}
 .bd.av{background:#2f9e6e;right:3px;top:78px}.bd.wk{background:#7a4fb5;right:3px;top:96px}
 .bd.glow-trig{outline:2px solid var(--amber);outline-offset:1px;cursor:pointer}
 /* small screens: at the table the page links move into the Menu, so the bar stays one row and the board gets the space */
 @media(max-width:760px),(max-height:500px){body:has(.table) #top{padding:4px 10px;gap:8px;flex-wrap:nowrap}body:has(.table) #nav{display:none}body:has(.table) .brand b{font-size:15px}body:has(.table) #menubtn{margin-left:auto}}
 @media(max-width:700px){.opps .res .muted:first-child{display:none}.opps .res,.opps .pile{font-size:11px}.opps .res b,.opps .pile b{font-size:14px}}
-@media(max-width:700px){.opps .res{grid-template-columns:1fr;justify-content:stretch;text-align:center}.opps .res>b{border-radius:8px 8px 0 0;padding:0}.opps .res>b+.muted{border-radius:0 0 8px 8px;padding:0;line-height:1.4;font-size:11px}}
+@media(max-width:700px){.opps .res{grid-template-columns:1fr;grid-template-rows:none;align-content:end;justify-content:stretch;text-align:center}.opps .res>b{border-radius:8px 8px 0 0;padding:0}.opps .res>b+.muted{border-radius:0 0 8px 8px;padding:0;line-height:1.4;font-size:11px}}
 
 /* dragging a card from the hand: where it can go, and where it can't */
 .zone.glow-zone{border:2px solid #3ddc84!important;box-shadow:0 0 0 2px #3ddc84,inset 0 0 26px rgba(61,220,132,.45)}
