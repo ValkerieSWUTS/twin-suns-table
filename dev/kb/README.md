@@ -9,6 +9,7 @@ build served on :8123 (`dev/setup.sh`).
 | Tool | What it does |
 | --- | --- |
 | `./all.sh /tmp/k1 [filter]` | runs all tests (about a minute, 4 workers) and prints the counts |
+| `for w in 0 1; do node runkw.js /tmp/kw.$w.jsonl $w 2 & done; wait` | runs the 162 core keyword tests (`test/server/core/abilities`), which `all.sh` leaves out |
 | `python3 cmp.py /tmp/k1 /tmp/k2 20` | compares two runs: newly passing and newly failing tests |
 | `python3 zz.py /tmp/k1 regex` | shows the failing tests that match, with clicks and log |
 | `python3 lg.py /tmp/k1 40 regex` | longer log for a matching test |

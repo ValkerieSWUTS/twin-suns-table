@@ -13,7 +13,8 @@ A(g('SpecForce Soldier'),'s1-a'); await W(40); out.push(ok(!T.hasKw(T.def(X('s1-
 // Fly Casual / Malevolence
 A("It can't attack bases for this phase.", 's0-a'); const r0=R("It can't attack bases for this phase."); T.applyFx2('s0',{...r0,refT:'s0-a'},'s0-a','Fly','s0-x'); await W(30); out.push(ok(!T.targets('s0-a').includes(base1),"can't attack bases"));
 T.applyFx2('s0',{...R("It can’t attack for this phase."),refT:'s0-b'},'s0-b','Mal','s0-x'); await W(30); out.push(ok(T.targets('s0-b').length===0,"can't attack"));
-// Ben Solo
+// Ben Solo (every unit still has Sentinel from In the Heat of Battle, and a Sentinel overrides “can't be attacked”, so take it off first)
+const noSen=()=>{ for(const st of Object.values(T.GAME.seats)) for(const [i,x] of Object.entries(st.cards)) if(['ground','space'].includes(x.z)) T.setCard(i,{pkw:null,akw:null}); T.mp({pkw:null}); }; noSen();
 T.applyFx2('s0',{...R("It can't be attacked this phase."),refT:'s1-b'},'s1-b','Ben','s0-x'); await W(30); T.setCard('s1-a',{lkw:null}); out.push(ok(!T.targets('s0-a').includes('s1-b'),"can't be attacked"));
 // Cantwell
 PUT('s0','s0-cw',F('Wampa'),'space'); PUT('s1','s1-ex',F('Battlefield Marine'),'ground',{ex:true}); T.applyFx2('s0',{...R("That unit can't ready while this unit is in play."),refT:'s1-ex'},'s1-ex','Cant','s0-cw'); await W(30); T.setCard('s1-ex',{ex:false}); await W(30); out.push(ok(X('s1-ex').ex===true,"can't ready while source in play")); T.moveTo('s0-cw','discard'); await W(30); T.setCard('s1-ex',{ex:false}); await W(30); out.push(ok(X('s1-ex').ex===false,'readies after source leaves'));
@@ -24,7 +25,7 @@ T.applyFx2('s0',{k:'namepick',mode:'trait',srcCtl:'s0'},'Jedi','FL','s0-x'); awa
 // Payroll Heist
 A(g('Payroll Heist')); await W(30); out.push(ok(/Credit/.test(X('s0-b').gtx||''),'friendly units gain On Attack text this phase'));
 // Sly Moore
-T.mp({patk:null,nextAtk:null}); A(g('Sly Moore')); await W(30); const sp1=T.stats('s1-a').p, bd1=X(base0).d||0; T.startAttack('s1-a',base0,{ap:sp1}); await W(150); out.push(ok((X(base0).d||0)-bd1===Math.max(0,sp1-2),'attacker gets -2/-0 attacking a base ('+((X(base0).d||0)-bd1)+' of '+sp1+')')); T.mp({patk:null,nextAtk:null,slym:null}); clr();
+noSen(); T.mp({patk:null,nextAtk:null}); A(g('Sly Moore')); await W(30); const sp1=T.stats('s1-a').p, bd1=X(base0).d||0; T.startAttack('s1-a',base0,{ap:sp1}); await W(150); out.push(ok((X(base0).d||0)-bd1===Math.max(0,sp1-2),'attacker gets -2/-0 attacking a base ('+((X(base0).d||0)-bd1)+' of '+sp1+')')); T.mp({patk:null,nextAtk:null,slym:null}); clr();
 // Trade Route Taxation
 for(let i=0;i<6;i++) PUT('s0','s0-tt'+i,F('Battlefield Marine'),'ground'); T.applyFx2('s0',{...R(g('Trade Route')),seat:'s1'},null,'TRT','s0-x'); await W(30); PUT('s1','s1-ev',F('Vanquish'),'hand'); out.push(ok(!!T.namedBlock('s1',T.def(X('s1-ev')),'s1-ev'),'opponent cannot play events')); for(let i=0;i<6;i++) T.moveTo('s0-tt'+i,'discard'); T.mp({noev:null});
 // One in a Million
