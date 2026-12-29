@@ -108,6 +108,9 @@ bash /home/user/twin-suns-table/dev/bots.sh bYYYYMM        # 24 bot games: want 
 Online tables, phone layout and decklist forms have their own tests with real browsers: see `dev/net/README.md`. Run them after any
 change to the stores (`NetStore`, `merge`, `mp`) or to `meta` keys that hold objects.
 
+t29 needs a matchmaking server on 127.0.0.1:9000 (`cd /root/net && node -e "require('peer').PeerServer({port:9000,path:'/',host:'127.0.0.1'})"`). t22, t23, t24, t24d and t33 stop early because they
+wait for buttons that the page no longer shows; they did so before 2026-12-29 too, but test.sh counted a crash as a pass until then.
+
 ## 5. Release
 
 1. Copy the changed files from `/root/build` to the repo: `app.js`, `cards.json`, `art.json`, `printings.json`,

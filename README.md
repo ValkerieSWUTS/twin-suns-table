@@ -3,6 +3,7 @@
 A free online table for playing **Star Wars: Unlimited** in the Twin Suns multiplayer format (2 to 4 players), with voice chat, plus a solo Playtester with AI-piloted opponents.
 
 - **Play with friends:** create a table, send the link, and everyone joins in their browser. No accounts. The host's browser runs the table (peer-to-peer over WebRTC), so the host keeps their tab open.
+- **Ages 16 and up:** players accept the [disclaimer, house rules and privacy notice](https://valkerieswuts.github.io/twin-suns-table/#legal) before online play. A public lobby is built but switched off (`LOBBY_OPEN` in `app.js`).
 - **Voice chat:** join voice from the table's side panel. It has mute and shows who is talking.
 - **Decks:** import from SWUDB (JSON or text export) under My Decks. Decks are saved in your browser.
 - **Playtester:** goldfish a deck or play against 1 to 3 AI dummies (Easy, Normal or Hard).

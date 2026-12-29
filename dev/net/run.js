@@ -1,8 +1,8 @@
 const { PeerServer } = require('peer'); const { chromium } = require('/root/tools/node_modules/playwright-core');
 const N = +(process.argv[2] || 4); const B = process.env.TSURL || 'http://127.0.0.1:8123';
-(async () => { PeerServer({ port: 9000, path: '/', host: '127.0.0.1' }); const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
+(async () => { PeerServer({ port: +(process.env.PORT || 9000), path: '/', host: '127.0.0.1' }); const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
   const errs = []; const mk = async i => { const c = await b.newContext({ viewport: { width: 1300, height: 800 } }); await require('./patch.js')(c); const p = await c.newPage(); p.on('pageerror', e => errs.push([i, e.message])); p.on('console', m => { if (m.type() === 'error' && !/ERR_|Failed to load/.test(m.text())) errs.push([i, m.text().slice(0, 200)]); }); return p; };
-  const U = B + '/index.html?peerhost=127.0.0.1&peerport=9000'; const P = [];
+  const U = B + '/index.html?peerhost=127.0.0.1&peerport=' + (process.env.PORT || 9000); const P = [];
   const h = await mk(0); P.push(h); await h.goto(U + '#play'); await h.waitForSelector('#tname'); await h.fill('#myname', 'Host'); await h.selectOption('#tmax', String(N)); await h.click('[data-act=create]'); await h.waitForFunction(() => window.__ts?.GAME, null, { timeout: 20000 });
   const code = (await h.evaluate(() => location.hash)).replace('#join-', ''); console.log('code', code); await h.evaluate(() => { const m = document.querySelector('#modal'); if (m) m.hidden = true; });
   for (let i = 1; i < N; i++) { const p = await mk(i); P.push(p); await p.goto(U + '#join-' + code); await p.waitForSelector('#jdeck'); await p.fill('#myname', 'G' + i); await p.click('[data-act=netjoin]'); await p.waitForFunction(() => window.__ts?.GAME, null, { timeout: 20000 }); }

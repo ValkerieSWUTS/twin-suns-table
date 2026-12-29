@@ -1,0 +1,14 @@
+// The site as visitors get it while LOBBY_OPEN is false: no lobby anywhere, the disclaimer before online play. usage: node off.js
+const { PeerServer } = require('peer'); const { chromium } = require('/root/tools/node_modules/playwright-core');
+const Q = '/index.html?peerhost=127.0.0.1&peerport=' + (process.env.PORT || 9000), U = (process.env.TSURL || 'http://127.0.0.1:8123') + Q;
+let bad = 0; const ok = (n, v, x = '') => { if (!v) bad++; console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : JSON.stringify(x)); };
+(async () => { PeerServer({ port: +(process.env.PORT || 9000), path: '/', host: '127.0.0.1' }); const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-features=WebRtcHideLocalIpsWithMdns'] }); const errs = [];
+  const mk = async h => { const c = await b.newContext({ viewport: { width: 1200, height: 1000 } }); const p = await c.newPage(); p.on('pageerror', e => errs.push(e.message)); await p.goto(U + h); await p.waitForSelector('#myname'); return p; };
+  const agree = async p => { for (const c of await p.$$('.tchk')) await c.check(); await p.click('[data-act=termsgo]'); };
+  const A = await mk('#play'); ok('no lobby on the Play page', !(await A.$('#lobby')) && !(await A.$('#tpub')) && !(await A.$('.micchk')) && !/lobby/i.test(await A.textContent('#main')), await A.textContent('#main')); if (process.env.SHOT) await A.screenshot({ path: process.env.SHOT + '/off.png' });
+  ok('the name box starts empty', await A.inputValue('#myname') === '');
+  await A.fill('#myname', 'Ana'); await A.click('[data-act=create]'); ok('disclaimer first', !!(await A.$('.tchk')) && !(await A.evaluate(() => window.__ts.GAME)) && !/lobby/i.test(await A.textContent('#modal')), (await A.textContent('#modal')).match(/.{60}lobby.{40}/i)); await agree(A);
+  await A.waitForFunction(() => window.__ts.GAME?.meta, null, { timeout: 15000 }); const code = await A.evaluate(() => window.__ts.NET.code); ok('table opens, private, lobby off', await A.evaluate(() => !window.__ts.GAME.meta.pub && !window.__ts.LOB.on && !document.querySelector('[data-act=tpubtog]')));
+  const B = await mk('#join-' + code); await B.fill('#myname', 'Ben'); await B.click('[data-act=netjoin]'); await agree(B); ok('friend joins by link', await B.waitForFunction(() => window.__ts.GAME?.view === 's1', null, { timeout: 15000 }).then(() => true, () => false));
+  await A.click('#modal [data-act=mclose]'); await A.click('.lhead [data-act=players]'); ok('safety tools are there', !!(await A.$('[data-act=pkick]'))); await A.waitForTimeout(1500); ok('lobby stays off', await A.evaluate(() => !window.__ts.LOB.on)); ok('no page errors', !errs.length, errs);
+  console.log(bad ? bad + ' FAILED' : 'all ok'); await b.close(); process.exit(bad ? 1 : 0); })().catch(e => { console.log('FAIL', e.message.slice(0, 600)); process.exit(1); });
