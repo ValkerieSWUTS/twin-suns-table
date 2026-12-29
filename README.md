@@ -1,4 +1,4 @@
-# Twin Suns Table
+# The Outer Rim
 
 A free online table for playing **Star Wars: Unlimited** in the Twin Suns multiplayer format (2 to 4 players), with voice chat, plus a solo Playtester with AI-piloted opponents.
 

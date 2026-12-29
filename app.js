@@ -1,4 +1,4 @@
-/* Twin Suns Table — a sandbox game table for Star Wars: Unlimited, Twin Suns format.
+/* The Outer Rim — a sandbox game table for Star Wars: Unlimited, Twin Suns format.
    Plain script. Sections: utils, data, platform, decks, store, game engine, views. */
 {
 'use strict';
@@ -313,7 +313,8 @@ const NET_SAVE = 'ts-hosted', NET_BEAT = 4000;
 const NET = {
   peer: null, host: false, code: null, keys: {}, bans: [], conns: new Map(), hostConn: null, store: null, seen: {}, beat: 0, last: 0, redo: 0,
   // the host's browser: every few seconds tell the guests how the table should look, and keep a copy in case this page is closed or refreshed
-  beats() { clearInterval(this.beat); let old = ''; this.beat = setInterval(() => { if (!this.host || !this.store || !GAME) return; const m = this.store.docs[P.meta(this.code)]; if (this.conns.size) this.broadcast({ t: 'sum', h: docSum(this.store.docs) }); try { const s = JSON.stringify(this.store.docs); if (s !== old) { old = s; if (m?.status === 'over') localStorage.removeItem(NET_SAVE); else localStorage.setItem(NET_SAVE, JSON.stringify({ code: this.code, t: Date.now(), docs: this.store.docs, keys: this.keys, bans: this.bans })); } } catch { } }, NET_BEAT); },
+  beats() { clearInterval(this.beat); this.kept = ''; this.beat = setInterval(() => { if (!this.host || !this.store || !GAME) return; if (this.conns.size) this.broadcast({ t: 'sum', h: docSum(this.store.docs) }); this.keep(); }, NET_BEAT); },
+  keep() { if (!this.host || !this.store || !GAME) return; const m = this.store.docs[P.meta(this.code)]; try { const s = JSON.stringify(this.store.docs); if (s !== this.kept) { this.kept = s; if (m?.status === 'over') localStorage.removeItem(NET_SAVE); else localStorage.setItem(NET_SAVE, JSON.stringify({ code: this.code, t: Date.now(), docs: this.store.docs, keys: this.keys, bans: this.bans })); } } catch { } },
   saved() { const s = ls.get(NET_SAVE, null); return s && s.docs && s.code && Date.now() - s.t < 24 * 3600e3 ? s : null; },
   send(m) { if (this.host) this.broadcast(m); else if (this.hostConn?.open) this.hostConn.send(m); },
   broadcast(m, except) { for (const c of this.conns.values()) if (c.open && c !== except) c.send(m); },
@@ -515,7 +516,7 @@ const termsOK = () => !WEB || ls.get('ts-terms', null)?.v === TERMS_V;
 const myKey = () => { let k = ls.get('ts-key', null); if (!k) { k = rid(20); ls.set('ts-key', k); } return k; };
 const ext = (u, t) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`;
 const SUPPORT = `<a href="mailto:${CONTACT}">Support</a>`; // the pages show this word, never the address itself
-const AFFIL = 'Twin Suns Table is an unofficial, free fan project. It is not affiliated with, sponsored by or endorsed by Asmodee, Fantasy Flight Games, Lucasfilm or Disney.';
+const AFFIL = 'The Outer Rim is an unofficial, free fan project. It is not affiliated with, sponsored by or endorsed by Asmodee, Fantasy Flight Games, Lucasfilm or Disney.';
 function footHTML() { return `<footer class="foot">${AFFIL} Star Wars: Unlimited, its card text and its card images belong to their owners. <span class="row"><button class="sm" data-act="legal">Disclaimer &amp; privacy</button><button class="sm" data-act="bugreport">Report a bug</button></span></footer>`; }
 function askTerms(then) {
   UI.afterTerms = then || null;
@@ -565,7 +566,7 @@ function playersModal() {
 function saveFile(name, text, type) { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([text], { type: type || 'text/plain' })); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 10000); }
 function saveReport(s) {
   const nm = seatName(s), chat = Object.values(GAME.log?.e || {}).filter(x => x && x[3]).sort((a, b) => a[0] - b[0]);
-  saveFile(`chat-report-${NET.code}.txt`, `Twin Suns Table chat report\nSaved: ${new Date().toString()}\nTable: ${GAME.meta.name} (${NET.code})\nPlayer reported: ${nm} (ID ${GAME.meta.seats[s]?.uid || 'unknown'})\n\nWhat happened (write it here):\n\n\nAll chat at the table:\n${chat.map(x => `${new Date(x[0]).toLocaleString()}  ${x[1] ? seatName(x[1]) : 'Watcher'}: ${x[2]}`).join('\n') || '(no chat messages)'}\n`);
+  saveFile(`chat-report-${NET.code}.txt`, `The Outer Rim chat report\nSaved: ${new Date().toString()}\nTable: ${GAME.meta.name} (${NET.code})\nPlayer reported: ${nm} (ID ${GAME.meta.seats[s]?.uid || 'unknown'})\n\nWhat happened (write it here):\n\n\nAll chat at the table:\n${chat.map(x => `${new Date(x[0]).toLocaleString()}  ${x[1] ? seatName(x[1]) : 'Watcher'}: ${x[2]}`).join('\n') || '(no chat messages)'}\n`);
   toast('Saved a chat report to your device', 5000);
 }
 async function restoreDecks(inp) {
@@ -1417,7 +1418,8 @@ async function leaveTable() {
 let GAME_RETURN = 'play';
 // the playtest is kept in this browser, so closing or refreshing the page doesn't lose it
 const SOLO_SAVE = 'ts-solo-game';
-setInterval(() => { try { if (!GAME?.local || GAME.id !== 'solo' || !GAME.meta || DRY) return; const over = GAME.meta.status === 'over', s = over ? null : JSON.stringify({ t: Date.now(), view: GAME.view, docs: GAME.store.docs }); const k = over ? 'over' : s.replace(/^\{"t":\d+/, ''); if (k === soloLast) return; soloLast = k; if (over) localStorage.removeItem(SOLO_SAVE); else localStorage.setItem(SOLO_SAVE, s); } catch { } }, 4000); let soloLast = '';
+let soloLast = ''; function keepSolo() { try { if (!GAME?.local || GAME.id !== 'solo' || !GAME.meta || DRY) return; const over = GAME.meta.status === 'over', s = over ? null : JSON.stringify({ t: Date.now(), view: GAME.view, docs: GAME.store.docs }); const k = over ? 'over' : s.replace(/^\{"t":\d+/, ''); if (k === soloLast) return; soloLast = k; if (over) localStorage.removeItem(SOLO_SAVE); else localStorage.setItem(SOLO_SAVE, s); } catch { } }
+setInterval(keepSolo, 4000);
 async function resumeSolo() { const s = ls.get(SOLO_SAVE, null); if (!s?.docs) return toast('There is no saved playtest'); const st = new LocalStore(); st.docs = s.docs; AI.paused = false; GAME_RETURN = 'solo'; await openGame('solo', st); if (s.view) GAME.view = s.view; schedule(); }
 async function startSolo(deckId, dummies, ai) {
   const d = Decks.get(deckId); if (!d) return toast('Pick a deck');
@@ -1430,7 +1432,7 @@ async function startSolo(deckId, dummies, ai) {
   ls.set(SOLO_SAVE, null); GAME_RETURN = 'solo'; await openGame(gid, st); startGame(); st.hist = [];
 }
 
-// Twin Suns Table: AI pilot for dummy seats in the Playtester.
+// The Outer Rim: AI pilot for dummy seats in the Playtester.
 // Like Force Table's bot it is a heuristic, one-move-ahead player: on each action it lists every legal
 // move (play a card, attack, deploy its leader, claim a counter, pass), scores the board result, and
 // takes the best. It doesn't plan ahead. Card text is only partly automated: keywords and common
@@ -6346,6 +6348,18 @@ document.addEventListener('click', async e => {
   try { await handle(a, el, e); } catch (err) { console.error(err); toast('Something went wrong: ' + (err?.message || err)); }
 });
 function confirmLeave() { return true; }
+// the site name at the top goes to the Home Page (Play); a running game asks first, because leaving closes it on this screen
+function goHome(sure) {
+  if (GAME && VIEW === 'table' && !sure && GAME.meta?.status !== 'over') {
+    const w = GAME.local ? 'Your playtest is kept in this browser. You can carry on from the Playtester page.'
+      : !GAME.net ? 'The table stays open. You can rejoin it from the Home Page.'
+      : NET.host ? 'Your browser runs this table, so it stops for everyone until you reopen it from the Home Page.'
+      : 'You will leave this table. You can come back with the same invite link.';
+    return modal(`<h3>Go to the Home Page?</h3><p>${w}</p><p><button class="pri" data-act="homego">Go to the Home Page</button></p>`);
+  }
+  if (GAME) { keepSolo(); NET.keep(); } // the copy is otherwise up to 4 seconds old
+  mclose(); document.querySelector('#nav button[data-nav="play"]').click(); scrollTo(0, 0);
+}
 document.addEventListener('submit', e => { e.preventDefault(); if (e.target.dataset.act === 'chatf') { const i = $('#chat'); const t = i.value.trim(); if (t && GAME) { log(t, true); i.value = ''; } } });
 function clickCard(iid, el) {
   if (iid.includes('~') && !['trig', 'trigmove'].includes(UI.mode?.kind)) iid = iid.split('~')[0];
@@ -6501,6 +6515,8 @@ async function handle(a, el, e) {
     case 'disc': { const sid = el.dataset.s; return listModal(`${seatName(sid)}’s discard pile`, sid, zoneList(sid, 'discard').reverse(), seen(sid) ? PILE_ACTS.filter(p => p[0] !== 'discard') : []); }
     case 'mclose': return mclose();
     case 'menu': return openMenu();
+    case 'home': return goHome();
+    case 'homego': return goHome(true);
     case 'mnav': { mclose(); const b = document.querySelector(`#nav button[data-nav="${el.dataset.nav}"]`); if (b) b.click(); return; }
     case 'vstog': { const k = el.dataset.k; VS[k] = !VS[k]; saveVS(); openMenu(); if (VIEW === 'table' && k === 'log') schedule(); return; }
     case 'vsmotion': VS.motion = VS.motion === 'system' ? 'reduce' : VS.motion === 'reduce' ? 'full' : 'system'; saveVS(); return openMenu();

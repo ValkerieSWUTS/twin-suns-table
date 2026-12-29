@@ -374,3 +374,5 @@ button.danger{border-color:var(--red,#d9534f);color:var(--red,#ff8a80)}button.da
 .filebtn{border:1px solid var(--line);border-radius:8px;padding:6px 12px}
 #modal details>summary{cursor:pointer;padding:8px 0}
 .log .lhead{flex-wrap:wrap}
+/* the site name is a button to the Home Page */
+button.brand{background:transparent;border-color:transparent;color:inherit;padding:2px 8px;margin-left:-8px;text-align:left}button.brand:hover{border-color:var(--blue)}
