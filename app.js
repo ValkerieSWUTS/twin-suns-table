@@ -586,7 +586,7 @@ function lobTable(t) {
   return { code: t.code, name: tx(t.name, 40, 'Twin Suns table'), host: tx(t.host, 30, 'Player'), max: n(t.max, 2, 4), n: n(t.n, 1, 4), bots: n(t.bots, 0, 3), mic: t.mic === true };
 }
 const LOB = {
-  on: false, gen: 0, state: 'off', me: null, hubPeer: null, link: null, conns: new Map(), tables: new Map(), list: [], online: 0, last: 0, sent: '', sentAt: 0, bcT: 0, hide: new Set(),
+  on: false, gen: 0, state: 'off', me: null, hubPeer: null, link: null, conns: new Map(), tables: new Map(), list: [], online: 0, last: 0, sent: '', sentAt: 0, bcT: 0, hide: new Set(), tried: new Set(),
   // on while someone looks at the lobby, or has a public table waiting for players
   want() { if (!LOBBY_ON || !WEB || !termsOK()) return false; if (document.hidden && matchMedia('(hover: none)').matches) return false; return (VIEW === 'play' && !GAME && !UI.joinCode) || !!this.mineTable(); },
   mineTable() { const m = NET.host && GAME?.net && GAME.meta; if (!m || !m.pub || m.status !== 'lobby') return null; const s = SEATS.filter(x => m.seats?.[x]); return lobTable({ code: NET.code, name: m.name, host: ME.name, max: m.max, n: s.length, bots: s.filter(x => m.seats[x].bot).length, mic: !!m.mic }); },
@@ -614,7 +614,7 @@ const LOB = {
     c.on('data', m => { if (this.link !== c || m?.t !== 'list' || !Array.isArray(m.a)) return; this.last = Date.now(); this.list = m.a.slice(0, LOB_MAX).map(lobTable).filter(Boolean); this.online = Math.max(1, Math.min(9999, +m.on || 1)); this.set('on'); });
   }); },
   beHub(p) {
-    this.hubPeer = p; this.set('on'); this.sent = '';
+    this.hubPeer = p; this.hubAt = Date.now(); this.set('on'); this.sent = '';
     p.on('connection', c => {
       c.on('open', () => { if (this.conns.size >= LOB_MAX) { c.send({ t: 'list', a: this.list, on: this.online }); return setTimeout(() => c.close(), 1000); } this.conns.set(c.peer, c); this.tell(); });
       c.on('data', m => { if (this.conns.get(c.peer) !== c || !isObj(m)) return; if (m.t === 'put') { const t = lobTable(m.o); if (t && ![...this.tables].some(([k, x]) => k !== c.peer && x.code === t.code)) { const old = this.tables.get(c.peer); t.at = Date.now(); this.tables.set(c.peer, t); if (!old || JSON.stringify(lobTable(old)) !== JSON.stringify(lobTable(t))) this.tell(); } } else if (m.t === 'del' && this.tables.delete(c.peer)) this.tell(); });
@@ -650,8 +650,12 @@ function lobbyCard(name) { return `<div class="card" id="lobby"><h2>Public lobby
 async function quickMatch() {
   saveName(); if (!ME.name) { toast('Enter your name first'); return $('#myname')?.focus(); } if (!termsOK()) return askTerms(quickMatch);
   const dk = $('#ldeck').value; ls.set('ts-lastdeck', dk); LOB.sync(); for (let i = 0; i < 24 && LOB.state !== 'on' && LOB.state !== 'fail'; i++) await lobWait(500);
+  // a browser that has just taken the list over gives the waiting tables time to sign in again, or it would open a second one
+  if (LOB.hubPeer) { toast('Looking for a table…', 12000); while (LOB.hubPeer && !lobOpen().length && Date.now() - LOB.hubAt < 10000) await lobWait(300); $('#toast').hidden = true; }
   if (VIEW !== 'play' || GAME) return; if (LOB.state !== 'on') return toast('The lobby can’t be reached right now. Try again in a minute.', 6000);
-  const t = lobOpen().filter(x => x.n < x.max).sort((x, y) => (y.mic === micWish()) - (x.mic === micWish()) || y.n - x.n)[0];
+  const free = lobOpen().filter(x => x.n < x.max && !LOB.tried.has(x.code)); // a table that didn't answer isn't picked twice
+  const t = free.sort((x, y) => (y.mic === micWish()) - (x.mic === micWish()) || y.n - x.n)[0];
+  if (t) LOB.tried.add(t.code);
   return t ? netJoin(t.code, dk) : netCreate(`${ME.name}’s table`, 4, dk, true);
 }
 
