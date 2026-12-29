@@ -3,7 +3,7 @@ const U = 'http://127.0.0.1:8123/index.html?peerhost=127.0.0.1&peerport=9000';
 (async () => {
   const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
   const errs = [];
-  const mk = async (tag) => { const c = await b.newContext({ viewport: { width: 1300, height: 950 }, permissions: ['microphone'] }); const p = await c.newPage(); p.on('pageerror', e => errs.push(tag + ' PAGEERR ' + e.message)); p.on('console', m => { if (m.type() === 'error' && !/404|favicon/.test(m.text())) errs.push(tag + ' C ' + m.text()); }); return p; };
+  const mk = async (tag) => { const c = await b.newContext({ viewport: { width: 1300, height: 950 }, permissions: ['microphone'] }); await c.addInitScript(() => { try { localStorage.setItem('ts-terms', JSON.stringify({ v: '2026-12-29', t: 1 })); } catch { } }); const p = await c.newPage(); p.on('pageerror', e => errs.push(tag + ' PAGEERR ' + e.message)); p.on('console', m => { if (m.type() === 'error' && !/404|favicon/.test(m.text())) errs.push(tag + ' C ' + m.text()); }); return p; };
   const A = await mk('A'), B = await mk('B');
   await A.goto(U + '#play'); await A.waitForSelector('#myname', { timeout: 15000 });
   await A.fill('#myname', 'Scotty'); await A.selectOption('#tmax', '2'); await A.click('[data-act=create]');

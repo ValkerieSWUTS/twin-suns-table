@@ -276,6 +276,11 @@ class DbStore {
 // table; guests connect to it directly over WebRTC (PeerJS for the handshake). Voice is a mesh of
 // WebRTC audio calls between the players at a table.
 const WEB = !window.claude?.use;
+// Strangers can meet at public tables, so text from another browser must never become code: only our own script files may run. (The browser tests on localhost need eval.)
+if (WEB) { const c = document.createElement('meta'); c.httpEquiv = 'Content-Security-Policy'; c.content = `script-src 'self'${['localhost', '127.0.0.1'].includes(location.hostname) ? " 'unsafe-eval'" : ''}; object-src 'none'; base-uri 'none'; form-action 'none'`; document.head.appendChild(c); }
+// Everything that goes over the wire: no angle brackets in text, and no keys that reach into JavaScript's own objects.
+// Both sides use it, so the host's copy and a guest's copy stay equal.
+function wire(v) { if (typeof v === 'string') return v.replace(/</g, '‹').replace(/>/g, '›'); if (Array.isArray(v)) return v.map(wire); if (v && typeof v === 'object') { const o = {}; for (const k of Object.keys(v)) if (!['__proto__', 'constructor', 'prototype'].includes(k)) o[wire(k)] = wire(v[k]); return o; } return v; }
 const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }, ...(window.TS_TURN || [])] };
 const PEER_OPTS = (() => { const q = new URLSearchParams(location.search); const h = q.get('peerhost'); return h ? { host: h, port: +(q.get('peerport') || 9000), path: '/', secure: false, config: ICE } : { config: ICE, debug: 1 }; })();
 let PEERJS = null;
@@ -294,7 +299,7 @@ class NetStore {
   apply(m, quiet) { if (m.t === 'put') this.docs[m.p] = clone(m.o); else this.docs[m.p] = merge(this.docs[m.p] || {}, m.o); if (!quiet) this.emit(m.p); }
   // The host's order of changes is the one that counts. A change goes out before it's applied here, because applying it can cause
   // more changes, and those must arrive after it. A guest keeps its own changes in `pend` until the host has sent them back.
-  make(t, p, o) { const m = { t, p, o: clone(o) }; if (!NET.host) { m.i = `${this.id}:${++this.n}`; this.pend.push(m); } NET.send(m); this.apply(m); }
+  make(t, p, o) { const m = { t, p, o: wire(clone(o)) }; if (!NET.host) { m.i = `${this.id}:${++this.n}`; this.pend.push(m); } NET.send(m); this.apply(m); }
   async put(p, o) { this.make('put', p, o); }
   patch(p, o) { this.make('patch', p, o); }
   receive(m) { const k = m.i ? this.pend.findIndex(q => q.i === m.i) : -1; if (k === 0) { this.pend.shift(); return; } if (k > 0) this.pend.splice(k, 1); this.apply(m, true); for (const q of this.pend) if (q.p === m.p) this.apply(q, true); this.emit(m.p); }
@@ -306,9 +311,9 @@ class NetStore {
 function docSum(docs) { let h = 5381; const add = s => { for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; }; const w = v => { if (v && typeof v === 'object') { for (const k of Object.keys(v).sort()) if (v[k] !== null && v[k] !== undefined) { add(k); w(v[k]); } add('}'); } else add(String(v)); }; for (const p of Object.keys(docs).sort()) if (!/voice/.test(p)) { add(p); w(docs[p]); } return h; }
 const NET_SAVE = 'ts-hosted', NET_BEAT = 4000;
 const NET = {
-  peer: null, host: false, code: null, conns: new Map(), hostConn: null, store: null, seen: {}, beat: 0, last: 0, redo: 0,
+  peer: null, host: false, code: null, keys: {}, bans: [], conns: new Map(), hostConn: null, store: null, seen: {}, beat: 0, last: 0, redo: 0,
   // the host's browser: every few seconds tell the guests how the table should look, and keep a copy in case this page is closed or refreshed
-  beats() { clearInterval(this.beat); let old = ''; this.beat = setInterval(() => { if (!this.host || !this.store || !GAME) return; const m = this.store.docs[P.meta(this.code)]; if (this.conns.size) this.broadcast({ t: 'sum', h: docSum(this.store.docs) }); try { const s = JSON.stringify(this.store.docs); if (s !== old) { old = s; if (m?.status === 'over') localStorage.removeItem(NET_SAVE); else localStorage.setItem(NET_SAVE, JSON.stringify({ code: this.code, t: Date.now(), docs: this.store.docs })); } } catch { } }, NET_BEAT); },
+  beats() { clearInterval(this.beat); let old = ''; this.beat = setInterval(() => { if (!this.host || !this.store || !GAME) return; const m = this.store.docs[P.meta(this.code)]; if (this.conns.size) this.broadcast({ t: 'sum', h: docSum(this.store.docs) }); try { const s = JSON.stringify(this.store.docs); if (s !== old) { old = s; if (m?.status === 'over') localStorage.removeItem(NET_SAVE); else localStorage.setItem(NET_SAVE, JSON.stringify({ code: this.code, t: Date.now(), docs: this.store.docs, keys: this.keys, bans: this.bans })); } } catch { } }, NET_BEAT); },
   saved() { const s = ls.get(NET_SAVE, null); return s && s.docs && s.code && Date.now() - s.t < 24 * 3600e3 ? s : null; },
   send(m) { if (this.host) this.broadcast(m); else if (this.hostConn?.open) this.hostConn.send(m); },
   broadcast(m, except) { for (const c of this.conns.values()) if (c.open && c !== except) c.send(m); },
@@ -323,44 +328,50 @@ const NET = {
       setTimeout(() => { if (!done) { done = true; rej(new Error('timeout')); } }, 15000);
     });
   },
-  close() { clearInterval(this.beat); clearTimeout(this.redo); this.redo = 0; this.seen = {}; VOICE.leave(true); try { this.peer?.destroy(); } catch { } this.peer = null; this.conns.clear(); this.hostConn = null; this.host = false; this.code = null; this.store = null; },
+  close() { clearInterval(this.beat); clearTimeout(this.redo); this.redo = 0; this.seen = {}; VOICE.leave(true); try { this.peer?.destroy(); } catch { } this.peer = null; this.conns.clear(); this.hostConn = null; this.keys = {}; this.bans = []; this.host = false; this.code = null; this.store = null; },
 };
 function netError(e) { const t = e?.type || ''; toast(t === 'peer-unavailable' ? 'That table isn’t open. Check the code, or ask the host to keep their tab open.' : t === 'unavailable-id' ? 'That table code is taken. Try again.' : t === 'network' || t === 'server-error' || e?.message === 'timeout' ? 'Couldn’t reach the connection server. Check your internet and try again.' : 'Connection problem: ' + (e?.message || t), 7000); }
 
 function netListen() {
   NET.peer.on('connection', conn => {
-    conn.on('open', () => NET.conns.set(conn.peer, conn));
-    conn.on('data', m => hostReceive(conn, m));
-    conn.on('close', () => { NET.conns.delete(conn.peer); const s = SEATS.find(x => GAME?.meta?.seats?.[x]?.pid === conn.peer); if (s && GAME) { log(`${seatName(s)} lost connection. They can rejoin with the same link.`); } VOICE.drop(conn.peer); });
+    conn.on('open', () => { if (NET.conns.size >= 12) { conn.send({ t: 'bye', msg: 'That table has too many people watching. Try another one.' }); return setTimeout(() => conn.close(), 500); } NET.conns.set(conn.peer, conn); });
+    conn.on('data', m => { if (NET.conns.get(conn.peer) === conn) hostReceive(conn, wire(m)); });
+    conn.on('close', () => { if (NET.conns.get(conn.peer) !== conn) return; NET.conns.delete(conn.peer); freeSeatSoon(conn.peer); const s = SEATS.find(x => GAME?.meta?.seats?.[x]?.pid === conn.peer); if (s && GAME) { log(`${seatName(s)} lost connection. They can rejoin with the same link.`); } VOICE.drop(conn.peer); });
   });
   NET.beats();
 }
 // reopen the table this browser was hosting: same code, same game, and the guests connect again by themselves
 async function netReopen() {
+  if (!termsOK()) return askTerms(netReopen);
   const s = NET.saved(); if (!s) return toast('There is no saved table in this browser');
   NET.close(); toast('Reopening your table…', 20000); const t0 = Date.now();
   for (;;) { try { NET.peer = await NET.newPeer(peerIdFor(s.code)); break; } catch (e) { if (e?.type !== 'unavailable-id' || Date.now() - t0 > 60000) return e?.type === 'unavailable-id' ? toast('This table is still open in another tab or window.', 7000) : netError(e); await new Promise(r => setTimeout(r, 2000)); } }
-  NET.host = true; NET.code = s.code; const st = NET.store = new NetStore(); st.docs = s.docs; netListen(); const me = SEATS.find(x => st.docs[P.meta(s.code)]?.seats?.[x]?.uid === ME.id); if (me) st.docs[P.meta(s.code)].seats[me].pid = NET.peer.id;
+  NET.host = true; NET.code = s.code; const st = NET.store = new NetStore(); st.docs = wire(s.docs); NET.keys = s.keys || {}; NET.bans = s.bans || []; netListen(); const me = SEATS.find(x => st.docs[P.meta(s.code)]?.seats?.[x]?.uid === ME.id); if (me) st.docs[P.meta(s.code)].seats[me].pid = NET.peer.id;
   UI.joinCode = null; GAME_RETURN = 'play'; await openGame(s.code, st, true); try { history.replaceState(null, '', '#join-' + s.code); } catch { }
   log(`${ME.name || 'The host'} reopened the table`); toast('Your table is open again. The other players reconnect by themselves.', 6000);
 }
-async function netCreate(name, max, deckId) {
+async function netCreate(name, max, deckId, pub) {
+  if (!termsOK()) return askTerms(() => netCreate(name, max, deckId, pub));
   const d = Decks.get(deckId); if (!d) return toast('Pick a deck first');
   if (!ME.name) return toast('Enter your name first');
   NET.close(); const code = tableCode();
   try { NET.peer = await NET.newPeer(peerIdFor(code)); } catch (e) { return netError(e); }
   NET.host = true; NET.code = code; const st = NET.store = new NetStore(); netListen();
-  const gid = code; const meta = { name: name || 'Twin Suns table', host: ME.id, max, status: 'lobby', created: Date.now(), seats: { s0: { uid: ME.id, name: ME.name, pid: NET.peer.id } }, phase: 'lobby', round: 0, cnt: { initiative: null, blast: null, plan: null } };
-  st.docs[P.seat(gid, 's0')] = seatDocFromDeck('s0', d); st.docs[P.log(gid)] = { e: {} }; st.docs[P.meta(gid)] = meta; st.docs[P.voice(gid)] = { m: {} };
+  const gid = code; const meta = { name: wire(name || 'Twin Suns table').slice(0, 40), host: ME.id, max, pub: !!pub, status: 'lobby', created: Date.now(), seats: { s0: { uid: ME.id, name: wire(ME.name), pid: NET.peer.id } }, phase: 'lobby', round: 0, cnt: { initiative: null, blast: null, plan: null } };
+  st.docs[P.seat(gid, 's0')] = wire(clone(seatDocFromDeck('s0', d))); st.docs[P.log(gid)] = { e: {} }; st.docs[P.meta(gid)] = meta; st.docs[P.voice(gid)] = { m: {} };
   GAME_RETURN = 'play'; await openGame(gid, st, true);
   try { history.replaceState(null, '', '#join-' + code); } catch { }
-  modal(`<h3>Your table is open</h3><p>Send this link to your friends. They open it, pick a deck (or import one from SWUDB) and join.</p><p><code style="font-size:15px">${esc(joinLink(code))}</code></p><p class="muted">Table code: <b>${esc(code)}</b>. Keep this tab open: your browser hosts the game.</p><div class="row"><button class="pri" data-act="copylink">Copy link</button></div>`);
+  modal(`<h3>Your table is open</h3>${pub ? '<p>It’s listed in the public lobby, so anyone there can take a free seat until you start the game. You can remove a player under “Players &amp; safety”.</p>' : ''}<p>Send this link to your friends. They open it, pick a deck (or import one from SWUDB) and join.</p><p><code style="font-size:15px">${esc(joinLink(code))}</code></p><p class="muted">Table code: <b>${esc(code)}</b>. Keep this tab open: your browser hosts the game.</p><div class="row"><button class="pri" data-act="copylink">Copy link</button></div>`);
 }
 function hostReceive(conn, m) {
   if (!m || typeof m !== 'object' || !GAME) return;
   const st = NET.store, gid = GAME.id;
   if (m.t === 'hello') {
     const uid = String(m.uid || '').slice(0, 40), name = String(m.name || 'Player').slice(0, 30); conn.uid = uid;
+    const key = String(m.key || '').slice(0, 40), no = msg => { conn.send({ t: 'bye', msg }); setTimeout(() => conn.close(), 500); };
+    if (NET.bans.includes(uid)) return no('The host removed you from this table.');
+    if (!uid || uid === ME.id || (NET.keys[uid] && NET.keys[uid] !== key)) return no('This seat belongs to someone else.');
+    NET.keys[uid] = key;
     conn.send({ t: 'full', docs: st.docs, gid });
     const meta = st.docs[P.meta(gid)]; const at = SEATS.find(s => meta.seats?.[s]?.uid === uid);
     if (at) { st.patch(P.meta(gid), { seats: { [at]: { pid: conn.peer, name } } }); log(`${name} reconnected`); return; }
@@ -371,8 +382,29 @@ function hostReceive(conn, m) {
     st.patch(P.meta(gid), { seats: { [free]: { uid, name, pid: conn.peer } } }); log(`${name} joins with ${deck.name}`);
     return;
   }
-  if ((m.t === 'patch' || m.t === 'put') && typeof m.p === 'string' && m.p.startsWith('games/' + gid) && m.o && typeof m.o === 'object') { if (m.i) { const [u, n] = String(m.i).split(':'); if ((NET.seen[u] || 0) >= +n) { conn.send({ t: 'ack', i: m.i }); return; } NET.seen[u] = +n; } NET.broadcast(m); st.apply(m); return; }
+  if ((m.t === 'patch' || m.t === 'put') && typeof m.p === 'string' && m.p.startsWith('games/' + gid) && m.o && typeof m.o === 'object') { if (!guestMay(conn, m)) { if (m.i) conn.send({ t: 'ack', i: m.i }); return; } if (m.i) { const [u, n] = String(m.i).split(':'); if ((NET.seen[u] || 0) >= +n) { conn.send({ t: 'ack', i: m.i }); return; } NET.seen[u] = +n; } NET.broadcast(m); st.apply(m); return; }
   if (m.t === 'resync') conn.send({ t: 'full', docs: st.docs, gid });
+}
+// What a guest's browser may change. Its engine resolves card effects on every board, so those stay open to seated players;
+// who sits where, who hosts and whether the table is listed belong to the host. A refused change is put right by the next `sum`.
+function guestMay(conn, m) {
+  const gid = GAME.id, meta = NET.store.docs[P.meta(gid)], own = SEATS.find(s => meta.seats?.[s]?.pid === conn.peer);
+  if (m.p === P.log(gid)) { if (m.t !== 'patch' || !isObj(m.o.e)) return false; for (const k in m.o.e) { const x = m.o.e[k]; if (!Array.isArray(x)) return false; if (x[3] || !own) { x[1] = own || null; x[2] = String(x[2]).slice(0, 400); if (!own) x[3] = 1; } } return true; }
+  if (m.p === P.voice(gid)) { if (m.t !== 'patch' || !isObj(m.o.m)) return false; for (const k in m.o.m) if (k !== conn.peer) delete m.o.m[k]; return Object.keys(m.o.m).length > 0; }
+  if (!own) return false;
+  if (m.p === P.meta(gid)) { if (m.t !== 'patch') return false; for (const k of ['host', 'pub', 'max', 'name', 'created']) delete m.o[k]; if ('seats' in m.o) { if (isObj(m.o.seats) && own in m.o.seats && m.o.seats[own] === null && meta.status === 'lobby') m.o.seats = { [own]: null }; else delete m.o.seats; } return Object.keys(m.o).length > 0; }
+  return true;
+}
+// a stranger who left before the start doesn't keep a public seat
+function freeSeatSoon(pid) { setTimeout(() => { const m = NET.host && NET.store?.docs[P.meta(NET.code)]; if (!m?.pub || m.status !== 'lobby' || NET.conns.has(pid)) return; const s = SEATS.find(x => m.seats?.[x]?.pid === pid); if (s) { log(`${seatName(s)} left, so the seat is free again`); mp({ seats: { [s]: null } }); } }, 20000); }
+// the host removes a player. In a running game an AI bot takes over the seat, so the others can finish.
+function kickSeat(s) {
+  const m = GAME?.meta, q = m?.seats?.[s]; if (!NET.host || !q || q.bot || q.uid === ME.id) return; const nm = seatName(s), pid = q.pid;
+  if (q.uid) NET.bans.push(q.uid);
+  if (m.status === 'lobby') mp({ seats: { [s]: null } }); else mp({ seats: { [s]: { bot: true, label: `AI for ${nm}`, deck: GAME.seats[s]?.deckName || '', uid: null, name: null, pid: null } }, ai: m.ai || 'normal' });
+  log(m.status === 'lobby' ? `The host removed ${nm}` : `The host removed ${nm}. An AI bot plays on for them.`);
+  const c = NET.conns.get(pid); NET.conns.delete(pid); VOICE.drop(pid); if (c) { try { c.send({ t: 'bye', msg: 'The host removed you from this table.' }); } catch { } setTimeout(() => { try { c.close(); } catch { } }, 500); }
+  tick();
 }
 function sanitizeDeck(d) {
   if (!d || !Array.isArray(d.leaders) || !Array.isArray(d.cards)) return null;
@@ -384,6 +416,7 @@ async function netJoin(code, deckId) {
   code = String(code || '').trim().toUpperCase().replace(/^.*#JOIN-/, '').replace(/[^A-Z0-9]/g, ''); if (!code) return toast('Enter the table code or link');
   if (!ME.name) return toast('Enter your name first');
   const d = deckId ? Decks.get(deckId) : null;
+  if (!termsOK()) return askTerms(() => netJoin(code, deckId));
   NET.close(); toast('Connecting to the table…', 15000);
   try { NET.peer = await NET.newPeer(); } catch (e) { return netError(e); }
   NET.code = code; NET.store = new NetStore(); netLink(code, d);
@@ -392,9 +425,10 @@ async function netJoin(code, deckId) {
 function netLink(code, d) {
   const conn = NET.peer.connect(peerIdFor(code), { reliable: true }); NET.hostConn = conn; const fresh = () => NET.hostConn === conn; let up = false;
   const fail = setTimeout(() => { if (!fresh() || up) return; if (!GAME?.net) { toast('No answer from that table. Check the code, and that the host still has it open.', 8000); NET.close(); } else netRetry(code); }, 15000);
-  conn.on('open', () => conn.send({ t: 'hello', uid: ME.id, name: ME.name, deck: d ? { name: d.name, leaders: d.leaders, base: d.base, cards: d.cards } : null }));
+  conn.on('open', () => conn.send({ t: 'hello', uid: ME.id, key: myKey(), name: ME.name, deck: d ? { name: d.name, leaders: d.leaders, base: d.base, cards: d.cards } : null }));
   conn.on('data', async m => {
-    if (!m || typeof m !== 'object' || !fresh()) return; NET.last = Date.now();
+    if (!m || typeof m !== 'object' || !fresh()) return; m = wire(m); NET.last = Date.now();
+    if (m.t === 'bye') { clearTimeout(fail); const g = GAME?.net; NET.close(); if (g) closeGame(); UI.joinCode = null; VIEW = 'play'; try { history.replaceState(null, '', '#play'); } catch { } render(); return toast(String(m.msg || 'The host closed your seat.').slice(0, 200), 9000); }
     if (m.t === 'full') { clearTimeout(fail); const again = GAME?.net && GAME.id === String(m.gid); if (!up && again) toast('Connected to the table again', 3000); up = true; NET.tries = 0;
       if (again) { NET.store.reload(m.docs); if (GAME.voice) VOICE.sync(); return; }
       NET.store.docs = clone(m.docs); GAME_RETURN = 'play'; $('#toast').hidden = true; await openGame(String(m.gid), NET.store, true); netWatchdog(code); try { history.replaceState(null, '', '#join-' + code); } catch { } return; }
@@ -433,10 +467,10 @@ const VOICE = {
   silent() { const c = this.ac(); const d = c.createMediaStreamDestination(); return d.stream; },
   ac() { return this.ctx ||= new (window.AudioContext || window.webkitAudioContext)(); },
   call(pid) { if (this.calls.has(pid) || !this.stream) return; const c = NET.peer.call(pid, this.stream); if (c) this.wire(c); },
-  incoming(c) { if (!this.on || !this.stream) { try { c.close(); } catch { } return; } const old = this.calls.get(c.peer); if (old) try { old.close(); } catch { } c.answer(this.stream); this.wire(c); },
+  incoming(c) { if (!this.on || !this.stream) { try { c.close(); } catch { } return; } const old = this.calls.get(c.peer); if (old) try { old.close(); } catch { } const t0 = Date.now(), take = () => { if (!this.on || !this.stream) return; if (this.doc()[c.peer]) { c.answer(this.stream); this.wire(c); } else if (Date.now() - t0 < 5000) setTimeout(take, 250); else try { c.close(); } catch { } }; take(); }, // a call from someone who isn't in voice at this table is refused
   wire(c) {
     this.calls.set(c.peer, c);
-    c.on('stream', s => { let a = this.audio.get(c.peer); if (!a) { a = new Audio(); a.autoplay = true; this.audio.set(c.peer, a); } a.srcObject = s; a.play().catch(() => toast('Click anywhere to hear voice chat')); this.analyse(c.peer, s); });
+    c.on('stream', s => { let a = this.audio.get(c.peer); if (!a) { a = new Audio(); a.autoplay = true; this.audio.set(c.peer, a); } a.srcObject = s; a.muted = mutedPid(c.peer); a.play().catch(() => toast('Click anywhere to hear voice chat')); this.analyse(c.peer, s); });
     c.on('close', () => this.drop(c.peer)); c.on('error', () => this.drop(c.peer));
   },
   drop(pid) { const c = this.calls.get(pid); this.calls.delete(pid); try { c?.close(); } catch { } const a = this.audio.get(pid); if (a) { a.srcObject = null; this.audio.delete(pid); } delete this.levels[pid]; if (NET.host && GAME && this.doc()[pid] && !NET.conns.has(pid) && pid !== NET.peer?.id) GAME.store.patch(P.voice(GAME.id), { m: { [pid]: null } }); },
@@ -468,6 +502,150 @@ function voiceHTML() {
   return `<div class="voice"><div class="row" style="align-items:center"><b>Voice chat</b><span class="muted">${ids.length ? ids.length + ' in voice' : 'nobody in voice yet'}</span><span style="flex:1"></span>
   ${VOICE.on ? `${VOICE.listenOnly ? '<span class="pill">Listening only</span>' : `<button data-act="vmute">${VOICE.muted ? '🔇 Unmute' : '🎙 Mute'}</button>`}<button data-act="vleave">Leave voice</button>` : '<button class="pri" data-act="vjoin">🎙 Join voice</button>'}</div>
   ${ids.length ? `<div class="vlist">${ids.map(pid => `<span class="vp" data-vp="${esc(pid)}">${esc(m[pid].name || 'Player')}${m[pid].mute ? ' 🔇' : ''}${pid === NET.peer.id ? ' (you)' : ''}</span>`).join('')}</div>` : ''}</div>`;
+}
+
+// ---------- disclaimer, age rule and privacy ----------
+const TERMS_V = '2026-12-29'; // change it when the text below changes in a way that players must accept again
+const CONTACT = ''; // an email address for privacy questions and conduct reports. Empty: the pages say there isn't one yet.
+const SITE_V = (document.querySelector('script[src*="app.js"]')?.src.match(/v=(\d+)/) || [])[1] || 'dev';
+const termsOK = () => !WEB || ls.get('ts-terms', null)?.v === TERMS_V;
+const myKey = () => { let k = ls.get('ts-key', null); if (!k) { k = rid(20); ls.set('ts-key', k); } return k; };
+const ext = (u, t) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`;
+const AFFIL = 'Twin Suns Table is an unofficial, free fan project. It is not affiliated with, sponsored by or endorsed by Asmodee, Fantasy Flight Games, Lucasfilm or Disney.';
+function footHTML() { return `<footer class="foot">${AFFIL} Star Wars: Unlimited, its card text and its card images belong to their owners. <span class="row"><button class="sm" data-act="legal">Disclaimer &amp; privacy</button><button class="sm" data-act="bugreport">Report a bug</button></span></footer>`; }
+function askTerms(then) {
+  UI.afterTerms = then || null;
+  modal(`<h3>Before you play online</h3><ul class="rules">
+  <li><b>Unofficial.</b> ${AFFIL}</li>
+  <li><b>16 or older.</b> Online tables have live chat and voice with other people, so this site’s own rule is that you must be at least 16 to use them. Australia’s social media minimum age is also 16; the ${WEB ? 'full disclaimer' : 'disclaimer'} explains how the two relate.</li>
+  <li><b>You may meet strangers.</b> Nobody watches the public lobby, tables, chat or voice. Don’t share personal details. You can mute a player, and the host can remove one.</li>
+  <li><b>Your internet address is visible.</b> Browsers connect to each other directly, so the other people at your table, and the player whose browser runs the lobby, can find out your IP address.</li>
+  <li><b>For fun only.</b> There is no referee server, so someone with technical skill could cheat. No prizes, stakes or betting.</li></ul>
+  <label class="chk"><input type="checkbox" class="tchk"> I’m 16 or older</label>
+  <label class="chk"><input type="checkbox" class="tchk"> I’ve read this and agree to the disclaimer and house rules</label>
+  <div class="row"><button class="pri" id="termsgo" data-act="termsgo" disabled>Agree and continue</button><button data-act="termsno">I’m under 16, or I don’t agree</button></div>
+  <details><summary>Read the full disclaimer, house rules and privacy notice</summary>${legalHTML()}</details>`);
+}
+function legalHTML() {
+  return `<div class="rules legal"><h2>Disclaimer</h2>
+  <h3>Unofficial fan project</h3><p>${AFFIL} Star Wars: Unlimited, its card text, card images and symbols belong to their owners, including Lucasfilm Ltd. and Fantasy Flight Games. The site is free. It takes no payments, donations or advertising.</p>
+  <h3>No warranty</h3><p>The site is provided as it is. Rules and card effects are automated by fans and can be wrong, and tables can drop out. The official rules and card database decide. Nothing in this disclaimer limits rights you have under the Australian Consumer Law or other laws that can’t be excluded.</p>
+  <h3>Minimum age: 16 for online play</h3><p>You must be at least 16 to use the public lobby, online tables, chat or voice. This is the site’s own rule. The site asks you to confirm your age; it does not check it. The Playtester, My Decks, Cards and Rules pages have no contact with other people and are open to everyone.</p>
+  <h3>Australia’s social media minimum age</h3><p>Since 10 December 2025, the Online Safety Act 2021 (Cth) has required age-restricted social media platforms to take reasonable steps to stop people under 16 from having accounts. The duty and the penalties fall on platforms, not on young people or their parents.</p>
+  <p>${ext('https://www.legislation.gov.au/F2025L00889/latest/text', 'Rules made under that Act')} leave out services whose sole or primary purpose is to let people play online games with other people. This site exists to play a card game with other people. It has no accounts, profiles, followers or feeds, and chat and voice are there to support the game. The eSafety Commissioner has not assessed this site, so this describes the site and the published rules. It is not a ruling or legal advice.</p>
+  <p>Read more from the ${ext('https://www.esafety.gov.au/about-us/industry-regulation/social-media-age-restrictions/faqs', 'eSafety Commissioner')}. If you live outside Australia, your country may have its own age rules, and you must follow those too.</p>
+  <h2>House rules</h2><ul><li>Be decent. No harassment, hate, threats, sexual content or spam, in chat, voice, or player and table names.</li><li>Don’t ask for or share personal details such as full names, addresses, schools, phone numbers or photos.</li><li>No betting, prizes or selling.</li><li>Don’t cheat or interfere with the site or other people’s browsers.</li></ul>
+  <h3>If someone behaves badly</h3><ul><li>Open <b>Players &amp; safety</b> at the table to mute a player’s chat and voice for you. The host can also remove a player.</li><li>The same window saves a chat report to your device. ${CONTACT ? `Send it to ${ext('mailto:' + CONTACT, CONTACT)}.` : 'This site has no moderation team or report inbox yet, so keep the file as evidence.'}</li><li>In Australia you can report serious online abuse to ${ext('https://www.esafety.gov.au/report', 'eSafety')}. If someone is in immediate danger, call the emergency number (000 in Australia).</li></ul>
+  <h2>Privacy</h2><ul><li><b>No accounts, ads or tracking.</b> The site has no server or database of its own.</li>
+  <li><b>In your browser:</b> your player name, decks, settings, a random player ID and key, the date you agreed to this notice, and the game you last hosted or playtested. Clearing this site’s data in your browser deletes them.</li>
+  <li><b>Shared with your table:</b> your player name, random ID, deck, moves, chat and, if you join it, your voice. The host’s browser keeps the table, chat included. Voice isn’t recorded by the site, but nothing can stop another person from recording.</li>
+  <li><b>Shared with the lobby:</b> for a public table, its name, code, seats and your player name. One player’s browser at a time runs the lobby list.</li>
+  <li><b>IP address:</b> people at your table and the player running the lobby can find out yours, because browsers connect directly. The services that load the site and set up connections also receive it: GitHub Pages (hosting), PeerJS Cloud (introductions) and Google and Twilio (connection helpers). They have their own privacy policies.</li>
+  <li><b>Questions:</b> ${CONTACT ? `write to ${ext('mailto:' + CONTACT, CONTACT)}.` : 'there is no private contact address yet.'}</li></ul>
+  <p class="muted">Last updated 29 December 2026.</p></div>`;
+}
+function viewLegal() { return `<div class="page"><div class="card">${legalHTML()}</div></div>`; }
+
+// ---------- players at a table: mute, remove, report ----------
+const MUTED = new Set(); // player ids muted on this screen
+const mutedSeat = s => !!GAME?.net && MUTED.has(GAME.meta?.seats?.[s]?.uid);
+const mutedPid = pid => { const s = SEATS.find(x => GAME?.meta?.seats?.[x]?.pid === pid); return s ? mutedSeat(s) : MUTED.has(pid); };
+function playersModal() {
+  if (!GAME?.net) return; const m = GAME.meta, list = SEATS.filter(s => m.seats?.[s] && !m.seats[s].bot && m.seats[s].uid !== ME.id);
+  const watch = Object.keys(VOICE.doc()).filter(p => VOICE.doc()[p] && p !== NET.peer?.id && !SEATS.some(s => m.seats?.[s]?.pid === p));
+  modal(`<h3>Players &amp; safety</h3><div class="lob">${list.map(s => `<div class="g"><b>${esc(seatName(s))}</b><div class="row"><button data-act="pmute" data-u="${esc(m.seats[s].uid)}">${mutedSeat(s) ? 'Unmute' : 'Mute chat and voice'}</button><button data-act="preport" data-s="${s}">Save chat report</button>${NET.host ? `<button class="danger" data-act="pkick" data-s="${s}">${m.status === 'lobby' ? 'Remove' : 'Remove, AI plays on'}</button>` : ''}</div></div>`).join('') || '<p class="muted">No other players are seated yet.</p>'}
+  ${watch.map(p => `<div class="g"><b>${esc(VOICE.doc()[p].name || 'Guest')}</b> <span class="muted">watching</span><button data-act="pmute" data-u="${esc(p)}">${MUTED.has(p) ? 'Unmute' : 'Mute voice'}</button></div>`).join('')}</div>
+  <p class="muted">Muting works on your screen only. ${NET.host ? 'A player you remove can’t come back with the same browser data.' : 'Only the host can remove a player. You can leave at any time.'}</p>
+  <p class="muted">${CONTACT ? `Send a saved report to ${esc(CONTACT)}.` : 'This site has no moderation team yet. A saved report is a text file for you to keep as evidence.'} In Australia, report serious abuse to ${ext('https://www.esafety.gov.au/report', 'eSafety')}.</p>`);
+}
+function saveFile(name, text, type) { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([text], { type: type || 'text/plain' })); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 10000); }
+function saveReport(s) {
+  const nm = seatName(s), chat = Object.values(GAME.log?.e || {}).filter(x => x && x[3]).sort((a, b) => a[0] - b[0]);
+  saveFile(`chat-report-${NET.code}.txt`, `Twin Suns Table chat report\nSaved: ${new Date().toString()}\nTable: ${GAME.meta.name} (${NET.code})\nPlayer reported: ${nm} (ID ${GAME.meta.seats[s]?.uid || 'unknown'})\n\nWhat happened (write it here):\n\n\nAll chat at the table:\n${chat.map(x => `${new Date(x[0]).toLocaleString()}  ${x[1] ? seatName(x[1]) : 'Watcher'}: ${x[2]}`).join('\n') || '(no chat messages)'}\n`);
+  toast('Saved a chat report to your device', 5000);
+}
+async function restoreDecks(inp) {
+  try { const j = JSON.parse(await inp.files[0].text()); if (j?.kind !== 'twin-suns-decks' || !Array.isArray(j.decks)) throw 0; let n = 0, same = 0;
+    const sig = d => JSON.stringify([d.name, d.leaders, d.base, d.cards]);
+    for (const q of j.decks.slice(0, 200)) { if (!isObj(q)) continue; const ok = id => typeof id === 'string' && BY[id], arr = v => (Array.isArray(v) ? v : []).filter(ok); const d = { id: 'd' + rid(10), name: String(q.name || 'Deck').slice(0, 60), leaders: arr(q.leaders).slice(0, 2), base: ok(q.base) ? q.base : null, cards: arr(q.cards).slice(0, 200) }; if (Decks.all().some(x => sig(x) === sig(d))) { same++; continue; } await Decks.save(d); n++; }
+    render(); toast(`Restored ${n} deck${n === 1 ? '' : 's'}${same ? `. ${same} you already had` : ''}`, 5000);
+  } catch { toast('That file isn’t a deck backup from this site', 6000); } finally { inp.value = ''; }
+}
+
+// ---------- public lobby ----------
+// There is no server, so one player's browser at a time keeps the list of public tables (the "hub"), under a fixed name at the
+// PeerJS matchmaker. Everyone else on the Play page connects to it. When the hub leaves, the others notice and one takes the name over.
+// The list only points at tables: joining one still goes straight to its host. Treat all of it as text from strangers.
+const LOBBY_ID = 'twinsuns-lobby-1', LOB_BEAT = 5000, LOB_STALE = 16000, LOB_MAX = 100;
+const lobWait = ms => new Promise(r => setTimeout(r, ms));
+function lobTable(t) {
+  if (!isObj(t) || !/^[A-Z0-9]{6}$/.test(t.code)) return null; const n = (v, a, b) => Math.max(a, Math.min(b, Math.floor(+v) || a)), tx = (v, k, d) => wire(String(v ?? '')).replace(/[\u0000-\u001f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '').trim().slice(0, k) || d;
+  return { code: t.code, name: tx(t.name, 40, 'Twin Suns table'), host: tx(t.host, 30, 'Player'), max: n(t.max, 2, 4), n: n(t.n, 1, 4), bots: n(t.bots, 0, 3) };
+}
+const LOB = {
+  on: false, gen: 0, state: 'off', me: null, hubPeer: null, link: null, conns: new Map(), tables: new Map(), list: [], online: 0, last: 0, sent: '', sentAt: 0, bcT: 0, hide: new Set(),
+  // on while someone looks at the lobby, or has a public table waiting for players
+  want() { if (!WEB || !termsOK()) return false; if (document.hidden && matchMedia('(hover: none)').matches) return false; return (VIEW === 'play' && !GAME && !UI.joinCode) || !!this.mineTable(); },
+  mineTable() { const m = NET.host && GAME?.net && GAME.meta; if (!m || !m.pub || m.status !== 'lobby') return null; const s = SEATS.filter(x => m.seats?.[x]); return lobTable({ code: NET.code, name: m.name, host: ME.name, max: m.max, n: s.length, bots: s.filter(x => m.seats[x].bot).length }); },
+  sync() { const w = this.want(); if (w && !this.on) this.start(); else if (!w && this.on) this.stop(); if (this.on) this.publish(); },
+  start() { this.on = true; this.state = 'wait'; this.run(++this.gen); },
+  stop() { this.on = false; this.gen++; this.state = 'off'; this.drop(); for (const k of ['me', 'hubPeer']) { try { this[k]?.destroy(); } catch { } this[k] = null; } this.list = []; this.online = 0; },
+  drop() { try { this.link?.close(); } catch { } this.link = null; this.conns.clear(); this.tables.clear(); this.sent = ''; },
+  async peer(id) { await loadPeer(); return new Promise((res, rej) => { const p = id ? new Peer(id, PEER_OPTS) : new Peer(PEER_OPTS); const t = setTimeout(() => { p.destroy(); rej(new Error('timeout')); }, 15000); p.on('open', () => { clearTimeout(t); res(p); }); p.on('error', e => { clearTimeout(t); if (!p.open) p.destroy(); rej(e); }); }); },
+  async run(g) {
+    const ok = () => this.on && this.gen === g; let fails = 0;
+    while (ok()) {
+      try {
+        if (!this.me || this.me.destroyed || this.me.disconnected) { try { this.me?.destroy(); } catch { } const p = await this.peer(); if (!ok()) return p.destroy(); this.me = p; }
+        const r = await this.dial(ok); if (!ok()) return;
+        if (r === 'open') { fails = 0; while (ok() && this.link?.open && Date.now() - this.last < LOB_STALE) await lobWait(500); if (!ok()) return; this.drop(); this.set('wait'); await lobWait(Math.random() * 1200); continue; }
+        if (r === 'none') { await lobWait(Math.random() * 800); if (!ok()) return; const p = await this.peer(LOBBY_ID).catch(e => { if (e?.type === 'unavailable-id') return null; throw e; }); if (!ok()) return p?.destroy(); if (!p) { await lobWait(700); continue; }
+          fails = 0; this.beHub(p); while (ok() && !p.destroyed && !p.disconnected) await lobWait(500); if (!ok()) return; try { p.destroy(); } catch { } this.hubPeer = null; this.drop(); this.set('wait'); continue; }
+      } catch { }
+      if (!ok()) return; if (++fails > 1) this.set('fail'); await lobWait(Math.min(3000 * fails, 15000));
+    }
+  },
+  // connect to whoever keeps the list: 'open', 'none' (nobody does) or 'fail' (the name is taken but there is no answer)
+  dial(ok) { return new Promise(res => { const me = this.me, c = me.connect(LOBBY_ID, { reliable: true }); let done = false; const end = r => { if (done) return; done = true; clearTimeout(t); me.off('error', onE); if (r !== 'open') try { c.close(); } catch { } res(r); }; const onE = e => end(e?.type === 'peer-unavailable' ? 'none' : 'fail'); const t = setTimeout(() => end('fail'), 9000); me.on('error', onE); c.on('error', () => end('fail'));
+    c.on('open', () => { if (done || !ok()) return end('fail'); this.link = c; this.last = Date.now(); this.sent = ''; end('open'); this.publish(); });
+    c.on('data', m => { if (this.link !== c || m?.t !== 'list' || !Array.isArray(m.a)) return; this.last = Date.now(); this.list = m.a.slice(0, LOB_MAX).map(lobTable).filter(Boolean); this.online = Math.max(1, Math.min(9999, +m.on || 1)); this.set('on'); });
+  }); },
+  beHub(p) {
+    this.hubPeer = p; this.set('on'); this.sent = '';
+    p.on('connection', c => {
+      c.on('open', () => { if (this.conns.size >= LOB_MAX) { c.send({ t: 'list', a: this.list, on: this.online }); return setTimeout(() => c.close(), 1000); } this.conns.set(c.peer, c); this.tell(); });
+      c.on('data', m => { if (this.conns.get(c.peer) !== c || !isObj(m)) return; if (m.t === 'put') { const t = lobTable(m.o); if (t && ![...this.tables].some(([k, x]) => k !== c.peer && x.code === t.code)) { const old = this.tables.get(c.peer); t.at = Date.now(); this.tables.set(c.peer, t); if (!old || JSON.stringify(lobTable(old)) !== JSON.stringify(lobTable(t))) this.tell(); } } else if (m.t === 'del' && this.tables.delete(c.peer)) this.tell(); });
+      c.on('close', () => { if (this.conns.get(c.peer) !== c) return; this.conns.delete(c.peer); this.tables.delete(c.peer); this.tell(); });
+    });
+    this.publish(); this.tell();
+  },
+  // the hub sends the list, at most a few times a second, and every few seconds as a sign of life
+  tell() { if (this.bcT) return; this.bcT = setTimeout(() => { this.bcT = 0; if (!this.on || !this.hubPeer) return; for (const [k, t] of this.tables) if (k !== 'self' && Date.now() - t.at > 35000) this.tables.delete(k); this.list = [...this.tables.values()].slice(0, LOB_MAX).map(lobTable); this.online = this.conns.size + 1; for (const c of this.conns.values()) if (c.open) c.send({ t: 'list', a: this.list, on: this.online }); this.set('on'); }, 300); },
+  publish() {
+    const t = this.mineTable(), k = JSON.stringify(t);
+    if (this.hubPeer) { if (k !== this.sent) { this.sent = k; if (t) this.tables.set('self', t); else this.tables.delete('self'); this.tell(); } return; }
+    if (!this.link?.open) return; if (k === this.sent && (!t || Date.now() - this.sentAt < 10000)) return; if (t || (this.sent && this.sent !== 'null')) this.link.send(t ? { t: 'put', o: t } : { t: 'del' }); this.sent = k; this.sentAt = Date.now();
+  },
+  set(s) { this.state = s; this.paint(); },
+  paint() { const b = $('#lobbox'); if (!b) return; const h = lobbyHTML(); if (b.dataset.h !== h) { const f = document.activeElement?.closest?.('#lobbox') ? [document.activeElement.dataset.act, document.activeElement.dataset.c] : null; b.innerHTML = h; b.dataset.h = h; if (f?.[1]) b.querySelector(`[data-act="${f[0]}"][data-c="${f[1]}"]`)?.focus(); } },
+};
+if (WEB) { setInterval(() => { try { LOB.sync(); } catch { } }, 1000); setInterval(() => { if (LOB.hubPeer) LOB.tell(); }, LOB_BEAT); document.addEventListener('visibilitychange', () => { try { LOB.sync(); } catch { } }); window.addEventListener('pagehide', () => LOB.stop()); }
+const lobOpen = () => LOB.list.filter(t => !LOB.hide.has(t.code));
+function lobbyHTML() {
+  if (!termsOK()) return `<p>See open tables and play with people you don’t know yet. You need to be 16 or older and agree to the disclaimer first.</p><p><button class="pri" data-act="lobenter">Enter the lobby</button></p>`;
+  if (LOB.state === 'fail') return '<p class="err">The lobby can’t be reached right now. It keeps trying. Private tables and links may still work.</p>';
+  if (LOB.state !== 'on') return '<p class="muted">Connecting to the lobby…</p>';
+  const a = lobOpen().sort((x, y) => (x.n >= x.max) - (y.n >= y.max) || y.n - x.n);
+  return `<p class="muted">${LOB.online === 1 ? 'You’re the only one here right now.' : `${LOB.online} people here now.`} ${a.length ? '' : 'No public tables are waiting. Press Quick match to open one, and others can join you.'}</p><div class="lob">${a.map(t => `<div class="g"><div><b>${esc(t.name)}</b><br><span class="muted">Host: ${esc(t.host)} · ${t.n} of ${t.max} seats taken${t.bots ? ` (${t.bots} AI)` : ''}</span></div><div class="row">${t.n >= t.max ? '<span class="pill">Full</span>' : `<button class="pri" data-act="lobjoin" data-c="${esc(t.code)}" aria-label="Join ${esc(t.name)}">Join</button>`}<button class="sm" data-act="lobhide" data-c="${esc(t.code)}" aria-label="Hide ${esc(t.name)}">Hide</button></div></div>`).join('')}</div>`;
+}
+function lobbyCard(name) { return `<div class="card" id="lobby"><h2>Public lobby</h2><div class="row" style="margin:10px 0">${name}<label>Your deck<select id="ldeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label><button class="pri" data-act="lobquick">Quick match</button></div><div id="lobbox">${lobbyHTML()}</div></div>`; }
+// join the public table that is closest to full, or open one
+async function quickMatch() {
+  saveName(); if (!ME.name) { toast('Enter your name first'); return $('#myname')?.focus(); } if (!termsOK()) return askTerms(quickMatch);
+  const dk = $('#ldeck').value; ls.set('ts-lastdeck', dk); LOB.sync(); for (let i = 0; i < 24 && LOB.state !== 'on' && LOB.state !== 'fail'; i++) await lobWait(500);
+  if (VIEW !== 'play' || GAME) return; if (LOB.state !== 'on') return toast('The lobby can’t be reached right now. Try again in a minute.', 6000);
+  const t = lobOpen().filter(x => x.n < x.max).sort((x, y) => y.n - x.n)[0];
+  return t ? netJoin(t.code, dk) : netCreate(`${ME.name}’s table`, 4, dk, true);
 }
 
 // ---------- game engine ----------
@@ -5653,7 +5831,7 @@ function aiTick() {
   AI.timer = setTimeout(() => { AI.timer = 0; if (!GAME || AI.paused) return; const mm = GAME.meta; if (mm.phase !== m.phase || (mm.phase === 'action' && mm.active !== sid)) return aiTick(); withSeat(sid, job); aiTick(); }, ls.get('ts-aispeed', 900));
 }
 
-if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { findCard, parseDeck, validate, copyKey, deployInfo, deployPay, credDraw, trigGroup, trigOrder, trigPeek, trigKinds, activeSeat, altAsk, altKind, onceUsed, onceMark, creditAsk, creditGo, spendPay, credEntries, get hold() { return HOLD_AUTO; }, set hold(v) { HOLD_AUTO = v; }, tokUps, upsOn, get lastAuto() { return LASTAUTO; }, set lastAuto(v) { LASTAUTO = v; }, settleTrigs, dragPlay, clickCard, seatAspects, pilotCost, costIgn, lplayCost, discInfo, pvMiss, missFrom, attachErr, allCards, sweepSoon, mclose, unitHas, rescue, PVI, pvReset, pvParse, pvCombat, pvAtkWhy, pvIgnore, pvAlt, pvAltPlay, pvHand, pvNoMull, pvImmune, pvUpImmune, pvWhile, pvPer, pvGroup, pvAttachWhy, readyPay, penalty, costOf0, hpDead, regroupReady, regroupDraw, cmenuFor, attackModal, whyIllegal, kwNum, pilotTargets, pilotSlots, woUnk: f => { WO_UNK = false; const r = f(); return [r, WO_UNK]; }, whileOk, perCount, actionsOf, timedAbilities, validate, resPlays, captureUnit, createToken, immune, targets, doAttack, lastOn, cantReady, noabOn, hasKw, endPhase, startRound, evBody, applyCardFixes, CARD_FIX, setEvParse: v => { EV_PARSE = v; }, evWatch, evMatch, evNorm, evQual, ctrlOf, isLdrU, ldrPilotOn, zLdr, resBlock, drawBlock, bolsterCheck, purgeCard, evNoAb, hpdDef, hpdAtk, aiInherit, aiResolveTrig, firstActOk, aiArena, runEyeAld, runIfEach, fireFor, exploitN, exploitPlan, fireBounty, abilitiesOf, timedAbilities, resolveAttack, resolveIndirect, openPick, phaseKey, setCREF: v => { CREF = v; }, zAiPick, oneApply, readOne, sufFlt, insteadRw, actBlock: actionBlock, attackWithTargets, divTargets, divStart, altDiscIds, altDiscPlay, playMoves, clearTrig, phAdd, zValid, payRes, attachedTo, playForeign, attach, zApply, zAsk, resList, aiDivide, divTargets, resolveDivide, divStart, readDiv, dmgWatch, healWatch, aiAsk2, udmgN, winMatch, fireFor, takeCounter, targets, hasKw, kwOf, fxTargets, readLast, evalCond, countOf, aiTraitName, stats, playWatch, useLplay, lplayList, aiActionMoves, ctlUnits, noabOn, aiNameCard, applyNamed, namedBlock, allNames, costOf, resolveAsk2,  aiAsk2, readyRes, actionsOf, useAction, trigFx, pickDone, aiSetup, aiTick, evalCond, fireFor, render, countOf, startIndirect, aiIndirect, get AIS() { return AI; }, isBot, whileOk, readFx, costCond, costPer, discInfo, openWins, readDiscWin, runEop, bountyOf, entersReady, regroupReady, readRiders, applyRiders, afterAttack, condKw, iidOf, hasKw, createToken,  penalty, readyRes, hmenuFor, markActed, get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, homeArena, arenaBlock, aiAct, aiExec, aiPlots, moves, withSeat, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
+if (['localhost', '127.0.0.1'].includes(location.hostname)) window.__ts = { LOB, wire, kickSeat, MUTED, findCard, parseDeck, validate, copyKey, deployInfo, deployPay, credDraw, trigGroup, trigOrder, trigPeek, trigKinds, activeSeat, altAsk, altKind, onceUsed, onceMark, creditAsk, creditGo, spendPay, credEntries, get hold() { return HOLD_AUTO; }, set hold(v) { HOLD_AUTO = v; }, tokUps, upsOn, get lastAuto() { return LASTAUTO; }, set lastAuto(v) { LASTAUTO = v; }, settleTrigs, dragPlay, clickCard, seatAspects, pilotCost, costIgn, lplayCost, discInfo, pvMiss, missFrom, attachErr, allCards, sweepSoon, mclose, unitHas, rescue, PVI, pvReset, pvParse, pvCombat, pvAtkWhy, pvIgnore, pvAlt, pvAltPlay, pvHand, pvNoMull, pvImmune, pvUpImmune, pvWhile, pvPer, pvGroup, pvAttachWhy, readyPay, penalty, costOf0, hpDead, regroupReady, regroupDraw, cmenuFor, attackModal, whyIllegal, kwNum, pilotTargets, pilotSlots, woUnk: f => { WO_UNK = false; const r = f(); return [r, WO_UNK]; }, whileOk, perCount, actionsOf, timedAbilities, validate, resPlays, captureUnit, createToken, immune, targets, doAttack, lastOn, cantReady, noabOn, hasKw, endPhase, startRound, evBody, applyCardFixes, CARD_FIX, setEvParse: v => { EV_PARSE = v; }, evWatch, evMatch, evNorm, evQual, ctrlOf, isLdrU, ldrPilotOn, zLdr, resBlock, drawBlock, bolsterCheck, purgeCard, evNoAb, hpdDef, hpdAtk, aiInherit, aiResolveTrig, firstActOk, aiArena, runEyeAld, runIfEach, fireFor, exploitN, exploitPlan, fireBounty, abilitiesOf, timedAbilities, resolveAttack, resolveIndirect, openPick, phaseKey, setCREF: v => { CREF = v; }, zAiPick, oneApply, readOne, sufFlt, insteadRw, actBlock: actionBlock, attackWithTargets, divTargets, divStart, altDiscIds, altDiscPlay, playMoves, clearTrig, phAdd, zValid, payRes, attachedTo, playForeign, attach, zApply, zAsk, resList, aiDivide, divTargets, resolveDivide, divStart, readDiv, dmgWatch, healWatch, aiAsk2, udmgN, winMatch, fireFor, takeCounter, targets, hasKw, kwOf, fxTargets, readLast, evalCond, countOf, aiTraitName, stats, playWatch, useLplay, lplayList, aiActionMoves, ctlUnits, noabOn, aiNameCard, applyNamed, namedBlock, allNames, costOf, resolveAsk2,  aiAsk2, readyRes, actionsOf, useAction, trigFx, pickDone, aiSetup, aiTick, evalCond, fireFor, render, countOf, startIndirect, aiIndirect, get AIS() { return AI; }, isBot, whileOk, readFx, costCond, costPer, discInfo, openWins, readDiscWin, runEop, bountyOf, entersReady, regroupReady, readRiders, applyRiders, afterAttack, condKw, iidOf, hasKw, createToken,  penalty, readyRes, hmenuFor, markActed, get GAME() { return GAME; }, zoneList, sp, nk, unitsOf, targets, act, resolveAttack, stats, inst, endTurn, def, costOf, readyRes, playCard, countersLeft, takeCounter, passFinal, regroupDraw, moveTo, regroupReady, get NET() { return NET; }, VOICE, startGame, mp, humanAttack, attackModal, attachPilot, pilotTargets, pilotCost, pilotInfo, canPilot, whyIllegal, setCard, simAttack, moves, baseOf, clickCard, leaderPilot, deployLeaderPilot, defeat, resCount, pendingTrigs, readFx, fxTargets, abilitiesOf, timedAbilities, startAttack, deployLeader, captureUnit, rescue, capturedBy, aiCapture, applyFx2, fire, moveUpgrade, moveSources, moveDests, actionsOf, useAction, aiActionMoves, drawnThisPhase, draw, evalControl, applyConditions, trigFxT: trigFx, homeArena, arenaBlock, aiAct, aiExec, aiPlots, moves, withSeat, resPlays, playFromRes, smuggleInfo, openPlot, defeatInfo, defeatLabelOk, watch, applyArena, aiArena, runDelays, kwNum, auraMods, immune, damage, readFx2: readFx, get BY() { return BY; }, get CARDS() { return CARDS; }, get UI() { return UI; } };
 
 // ---------- views ----------
 let VIEW = 'play';
@@ -5667,8 +5845,10 @@ function render() {
   else if (VIEW === 'decks') m.innerHTML = viewDecks();
   else if (VIEW === 'cards') m.innerHTML = viewCards();
   else if (VIEW === 'rules') m.innerHTML = viewRules();
+  else if (VIEW === 'legal') m.innerHTML = viewLegal();
   else if (VIEW === 'table') renderTable();
-  setWall();
+  if (VIEW !== 'table') m.insertAdjacentHTML('beforeend', footHTML());
+  LOB.sync(); setWall();
   if (VIEW !== 'table') for (const [id, v] of Object.entries(keep)) { const f = document.getElementById(id); if (f && f.tagName !== 'SELECT' || f && [...f.options].some(o => o.value === v)) { if (f.type === 'checkbox') f.checked = v; else if (id !== 'impmsg') f.value = v; } }
   if (foc) document.getElementById(foc)?.focus();
 }
@@ -5706,10 +5886,11 @@ function viewPlayWeb() {
   const code = UI.joinCode || '';
   const name = `<label>Your name<input id="myname" maxlength="30" value="${esc(ME.name)}" placeholder="What friends see"></label>`;
   const sv = NET.saved(), svm = sv && sv.docs[P.meta(sv.code)]; const back = sv ? `<div class="card" style="border-color:var(--sun)"><h3>Your table is saved</h3><p class="muted">${esc(svm?.name || 'Twin Suns table')}, code ${esc(sv.code)}${svm?.round ? `, round ${esc(svm.round)}` : ''}. Reopen it to carry on where you stopped. The other players use the same link.</p><p><button class="pri" data-act="netreopen">Reopen table</button> <button data-act="netforget">Delete it</button></p></div>` : '';
-  return `<div class="page">${hero('Play Twin Suns with friends', 'Open a table for 2 to 4 players, send the link, and talk over voice chat while you play. No accounts: your browser hosts the table.')}
+  return `<div class="page">${hero('Play Twin Suns with friends', 'Meet other players in the public lobby, or open a private table for 2 to 4 friends. No accounts: the browser of the player who opens a table hosts it.')}
+  ${code ? '' : lobbyCard(name)}
   <div class="grid2">${back}${code ? `<div class="card" style="border-color:var(--sun)"><h3>Join table ${esc(code)}</h3><div class="row" style="margin-top:10px">${name}<label>Your deck<select id="jdeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label></div>
   <p><button class="pri" data-act="netjoin">Join table</button> <button data-act="netwatch">Just watch</button></p><p class="muted">No deck yet? Open <a href="#decks">My Decks</a> and paste your SWUDB deck (JSON or text export), then come back to this link.</p></div>` : ''}
-  <div class="card"><h3>Create a table</h3><div class="row" style="margin-top:10px">${code ? '' : name}<label>Table name<input id="tname" value="Twin Suns night"></label><label>Players<select id="tmax"><option>2</option><option>3</option><option selected>4</option></select></label><label>Your deck<select id="tdeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label></div>
+  <div class="card"><h3>Create a table</h3><div class="row" style="margin-top:10px"><label>Who can join<select id="tpub"><option value="">Private: people with the link</option><option value="1">Public: listed in the lobby</option></select></label><label>Table name<input id="tname" maxlength="40" value="Twin Suns night"></label><label>Players<select id="tmax"><option>2</option><option>3</option><option selected>4</option></select></label><label>Your deck<select id="tdeck">${deckOptions(ls.get('ts-lastdeck'))}</select></label></div>
   <p><button class="${code ? '' : 'pri'}" data-act="create">Create table and get link</button></p><p class="muted">Keep your tab open while you play: your browser runs the table. Voice chat starts from the table once everyone is in.</p></div>
   ${code ? '' : `<div class="card"><h3>Got a code or link?</h3><div class="row" style="margin-top:10px"><label>Table code or link<input id="jcode" placeholder="e.g. K7QP2M"></label></div><p><button data-act="gojoin">Continue</button></p></div>`}</div></div>`;
 }
@@ -5732,7 +5913,7 @@ function viewDecks() {
   const list = Decks.all().map(x => { const v = validate(x); return `<div class="g"><div><b>${esc(x.name)}</b> ${x.precon ? '<span class="pill">Twin Suns precon</span>' : x.sample ? '<span class="pill">sample</span>' : ''}<br><span class="muted">${(x.leaders || []).map(i => esc(BY[i]?.n || '?')).join(' + ')} · ${v.n} cards · ${v.e.length ? '<span class="err">not legal</span>' : '<span class="ok">Twin Suns legal</span>'}</span></div><div class="row" style="flex-wrap:nowrap"><button data-act="edeck" data-d="${esc(x.id)}">Open</button>${x.sample ? '' : `<button class="danger" data-act="ldel" data-d="${esc(x.id)}" title="Delete this deck">Delete</button>`}</div></div>`; }).join('');
   return `<div class="page"><div class="grid2"><div class="card"><h2>My Decks</h2><div class="lob" style="margin-top:10px">${list}</div>
   <h3 style="margin-top:16px">Import a deck</h3><p class="muted">Paste SWUDB JSON, or a text list with lines like <code>1 | Darth Vader | Commanding the First Legion</code> or <code>SOR 010</code>, under Leaders, Base and Deck headings.</p>
-  <textarea id="imp" placeholder="Paste a deck here"></textarea><div class="row"><input id="impname" placeholder="Deck name"><button class="pri" data-act="import">Import</button><button data-act="newdeck">Start empty deck</button></div><div id="impmsg"></div></div>
+  <textarea id="imp" placeholder="Paste a deck here"></textarea><div class="row"><input id="impname" placeholder="Deck name"><button class="pri" data-act="import">Import</button><button data-act="newdeck">Start empty deck</button></div><div class="row" style="margin-top:10px"><button data-act="deckbackup">Back up all my decks</button><label class="filebtn">Restore a backup<input type="file" id="deckfile" accept=".json,application/json"></label></div><p class="muted">Decks are kept in this browser. A backup file moves them to another device.</p><div id="impmsg"></div></div>
   <div class="card">${d ? deckEditor(d) : '<p class="muted">Open a deck to see its list, check legality and edit it.</p>'}</div></div></div>`;
 }
 function deckEditor(d) {
@@ -5842,6 +6023,7 @@ function centerHTML() {
   if (m.status === 'lobby') {
     return `<div class="center"><div><div class="phase">Waiting for players</div><div class="muted">${seats.length}/${esc(m.max)} seated: ${seats.map(s => esc(seatName(s))).join(', ')}</div></div>
     ${v ? `<label>My deck<select id="chdeck">${deckOptions()}</select></label><button data-act="chdeck">Switch deck</button>` : ''}
+    ${GAME.net ? `<div class="row"><span class="pill">${m.pub ? '🌐 Public: listed in the lobby' : '🔒 Private: only people with the link'}</span>${NET.host ? `<button class="sm" data-act="tpubtog">${m.pub ? 'Make private' : 'List in the public lobby'}</button>` : ''}</div>` : ''}
     ${lobbyBots(m)}
     ${isHost() ? `<button class="pri" data-act="start" ${seats.length < 2 ? 'title="You can start alone to test, but invite friends first"' : ''}>Start game</button>` : '<span class="muted">The host starts the game.</span>'}
     <button data-act="copylink">Copy table link</button><button data-act="leave">Leave</button></div>`;
@@ -5907,8 +6089,8 @@ function bannersHTML() { return `<div class="banners">${modeHTML()}${annHTML()}$
 function detPopHTML() { if (!UI.sel || UI.mode || !inst(UI.sel)) return ''; return `<div class="detpop" data-act="detclose"><div class="detbox" data-act="noop" role="dialog" aria-label="Card details"><button class="sm detx" data-act="detclose" aria-label="Close">✕ Close</button>${detailHTML()}</div></div>`; }
 function logHTML() {
   const e = Object.values(GAME.log?.e || {}).sort((a, b) => b[0] - a[0]).slice(0, 150);
-  return `<div class="log"><div class="lhead"><b>Log &amp; chat</b><span class="sp"></span><button class="sm" data-act="logonly" title="Show only chat messages" aria-pressed="${UI.chatOnly ? 'true' : 'false'}">${UI.chatOnly ? 'Showing chat only' : 'Show chat only'}</button></div>
-  <div class="lines" aria-live="polite">${e.filter(x => !UI.chatOnly || x[3]).map(logLine).join('') || '<span class="muted">Nothing yet.</span>'}</div>
+  return `<div class="log"><div class="lhead"><b>Log &amp; chat</b><span class="sp"></span><button class="sm" data-act="logonly" title="Show only chat messages" aria-pressed="${UI.chatOnly ? 'true' : 'false'}">${UI.chatOnly ? 'Showing chat only' : 'Show chat only'}</button>${GAME.net ? '<button class="sm" data-act="players">Players &amp; safety</button>' : ''}</div>
+  <div class="lines" aria-live="polite">${e.filter(x => (!UI.chatOnly || x[3]) && !(x[3] && mutedSeat(x[1]))).map(logLine).join('') || '<span class="muted">Nothing yet.</span>'}</div>
   <form class="row" data-act="chatf"><input id="chat" placeholder="Type a message, then press Enter" style="flex:1" autocomplete="off" aria-label="Chat message"><button>Send</button></form></div>`;
 }
 // ---- View settings (saved on this device) and the page menu ----
@@ -5933,12 +6115,12 @@ function menuHTML() {
   <button data-act="arttoggle" id="artbtn2">${UI.art ? 'Card art: on' : 'Card art: off'}</button>
   <button data-act="vsmotion">Motion: ${MOTION[VS.motion]}</button><button data-act="vsreset">Reset to default</button></div>
   <p class="muted">Motion “Follow system” uses your device’s reduced-motion setting; Reduced swaps glows and animations for still outlines. Browser zoom (Ctrl and + or −) also works. These settings are saved on this device.</p>
-  <h4>Help</h4><div class="mrow"><button data-act="mhelp">How it works</button></div></div>`;
+  <h4>Help</h4><div class="mrow"><button data-act="mhelp">How it works</button><button data-act="legal">Disclaimer &amp; privacy</button><button data-act="bugreport">Report a bug</button>${inGame && GAME.net ? '<button data-act="players">Players &amp; safety</button>' : ''}</div></div>`;
 }
 function openMenu() { modal(menuHTML()); }
 function helpHTML() {
   return `<h3>How it works</h3><ul class="rules">
-  <li><b>Play</b>: open a table and send the invite link. Up to 4 players sit. The host can fill empty seats with AI bots and pick their decks.</li>
+  <li><b>Play</b>: join a table in the public lobby, or open your own and send the invite link. Up to 4 players sit. The host can fill empty seats with AI bots and pick their decks.</li>
   <li><b>Playtester</b>: play alone against 1 to 3 AI bots, or act for every seat yourself.</li>
   <li><b>My Decks</b>: import a deck from a SWUDB link or JSON. Decks are saved on this device.</li>
   <li>On your turn, take one action: play a card, attack, use an ability, or take a counter (Initiative, Blast, Plan). Click a card to read it and see what it can do.</li>
@@ -6251,10 +6433,24 @@ async function handle(a, el, e) {
     case 'netreopen': return netReopen();
     case 'netforget': ls.set(NET_SAVE, null); return render();
     case 'gojoin': { const c = ($('#jcode').value || '').toUpperCase().replace(/^.*#JOIN-/, '').replace(/[^A-Z0-9]/g, ''); if (!c) return toast('Enter a table code'); UI.joinCode = c; try { history.replaceState(null, '', '#join-' + c); } catch { } return render(); }
+    case 'legal': { if (VIEW === 'table') return modal(legalHTML()); mclose(); VIEW = 'legal'; try { history.replaceState(null, '', '#legal'); } catch { } render(); return window.scrollTo(0, 0); }
+    case 'termsgo': { if ([...document.querySelectorAll('.tchk')].some(x => !x.checked)) return toast('Tick both boxes first'); ls.set('ts-terms', { v: TERMS_V, t: Date.now() }); const go = UI.afterTerms; UI.afterTerms = null; mclose(); if (VIEW !== 'table') render(); return go?.(); }
+    case 'termsno': UI.afterTerms = null; mclose(); return toast('No problem. The Playtester, My Decks, Cards and Rules are open to everyone.', 7000);
+    case 'lobenter': saveName(); return askTerms(() => LOB.sync());
+    case 'lobjoin': { saveName(); const dk = $('#ldeck').value; ls.set('ts-lastdeck', dk); return netJoin(el.dataset.c, dk); }
+    case 'lobhide': LOB.hide.add(el.dataset.c); return LOB.paint();
+    case 'lobquick': return quickMatch();
+    case 'tpubtog': if (!NET.host || GAME.meta.status !== 'lobby') return; mp({ pub: !GAME.meta.pub }); log(GAME.meta.pub ? 'The table is listed in the public lobby' : 'The table is private now'); LOB.sync(); return;
+    case 'players': return playersModal();
+    case 'pmute': { const u = el.dataset.u; if (MUTED.has(u)) MUTED.delete(u); else MUTED.add(u); for (const [pid, a] of VOICE.audio) a.muted = mutedPid(pid); schedule(); return playersModal(); }
+    case 'pkick': { if (el.dataset.sure !== '1') { el.dataset.sure = '1'; el.textContent = 'Click again to remove'; return; } kickSeat(el.dataset.s); return playersModal(); }
+    case 'preport': return saveReport(el.dataset.s);
+    case 'bugreport': { const b = `What happened:\n\n\nWhat I expected:\n\n\n---\nVersion: ${SITE_V}\nPage: ${VIEW}${GAME?.meta ? `, ${GAME.net ? 'online' : 'playtest'}, round ${GAME.meta.round}, ${GAME.meta.phase}` : ''}\nBrowser: ${navigator.userAgent}`; return modal(`<h3>Report a bug</h3><p>Bug reports go to this project’s page on GitHub. They are public, and you need a free GitHub account. Please leave out personal details.</p><div class="row"><a class="btn" href="https://github.com/ValkerieSWUTS/twin-suns-table/issues/new?title=${encodeURIComponent('Bug: ')}&body=${encodeURIComponent(b)}" target="_blank" rel="noopener">Open a bug report</a></div><p class="muted">The report starts with the site’s version, the page you’re on and your browser’s type. You can delete those lines.</p>`); }
+    case 'deckbackup': { const d = Decks.all().filter(x => !x.sample); if (!d.length) return toast('You have no decks of your own to back up yet'); saveFile('twin-suns-decks.json', JSON.stringify({ kind: 'twin-suns-decks', decks: d.map(x => ({ name: x.name, leaders: x.leaders, base: x.base, cards: x.cards })) }, null, 1), 'application/json'); return toast(`Saved a backup of ${d.length} deck${d.length > 1 ? 's' : ''}`); }
     case 'vjoin': return VOICE.join();
     case 'vmute': return VOICE.toggleMute();
     case 'vleave': return VOICE.leave();
-    case 'create': { const dk = $('#tdeck').value; ls.set('ts-lastdeck', dk); if (WEB) { saveName(); return netCreate($('#tname').value.trim(), +$('#tmax').value, dk); } return createTable($('#tname').value.trim(), +$('#tmax').value, dk); }
+    case 'create': { const dk = $('#tdeck').value; ls.set('ts-lastdeck', dk); if (WEB) { saveName(); return netCreate($('#tname').value.trim(), +$('#tmax').value, dk, !!$('#tpub')?.value); } return createTable($('#tname').value.trim(), +$('#tmax').value, dk); }
     case 'join': { const dk = $(`[data-jd="${el.dataset.g}"]`).value; ls.set('ts-lastdeck', dk); return joinTable(el.dataset.g, dk); }
     case 'open': GAME_RETURN = 'play'; return openGame(el.dataset.g);
     case 'solo': { const dk = $('#sdeck').value; ls.set('ts-lastdeck', dk); const n = +$('#sn').value; const ai = $('#sai').value; ls.set('ts-ai', ai); const dd = [0, 1, 2].map(i => $('#sdd' + i).value); ls.set('ts-sn', n); ls.set('ts-sdd', dd); return startSolo(dk, dd.slice(0, n), ai); }
@@ -6380,7 +6576,7 @@ async function handle(a, el, e) {
   }
 }
 document.addEventListener('input', e => { if (e.target.id === 'vs-ui') { VS.ui = +e.target.value; saveVS(); const v = $('#vs-uiv'); if (v) v.textContent = Math.round(VS.ui * 100) + '%'; } });
-document.addEventListener('change', e => { if (e.target.id === 'bai' && GAME && isHost()) { ls.set('ts-ai', e.target.value); mp({ ai: e.target.value }); return; } if (e.target.id === 'sn') { const n = +e.target.value; ls.set('ts-sn', n); document.querySelectorAll('.sdd').forEach(l => l.hidden = +l.dataset.n >= n); return; } if (e.target.id === 'viewas' && GAME) { GAME.view = e.target.value; UI.sel = null; schedule(); } });
+document.addEventListener('change', e => { if (e.target.id === 'deckfile') return restoreDecks(e.target); if (e.target.classList?.contains('tchk')) { const b = $('#termsgo'); if (b) b.disabled = [...document.querySelectorAll('.tchk')].some(x => !x.checked); return; } if (e.target.id === 'bai' && GAME && isHost()) { ls.set('ts-ai', e.target.value); mp({ ai: e.target.value }); return; } if (e.target.id === 'sn') { const n = +e.target.value; ls.set('ts-sn', n); document.querySelectorAll('.sdd').forEach(l => l.hidden = +l.dataset.n >= n); return; } if (e.target.id === 'viewas' && GAME) { GAME.view = e.target.value; UI.sel = null; schedule(); } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'cq') { e.preventDefault(); $('[data-act="csearch"]')?.click(); }
   if (e.key === 'Enter' && e.target.id === 'dq') { e.preventDefault(); $('[data-act="dsearch"]')?.click(); }
@@ -6427,7 +6623,7 @@ document.addEventListener('drop', e => {
   });
 });
 
-window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (WEB && h.startsWith('join-')) { if (!GAME) { UI.joinCode = h.slice(5).toUpperCase().replace(/[^A-Z0-9]/g, ''); VIEW = 'play'; render(); } return; } if (['play', 'solo', 'decks', 'cards', 'rules'].includes(h) && h !== VIEW) { closeGame(); VIEW = h; render(); } else if (h.startsWith('table-') && DB && (!GAME || GAME.id !== h.slice(6))) { GAME_RETURN = 'play'; openGame(h.slice(6)); } });
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (WEB && h.startsWith('join-')) { if (!GAME) { UI.joinCode = h.slice(5).toUpperCase().replace(/[^A-Z0-9]/g, ''); VIEW = 'play'; render(); } return; } if (['play', 'solo', 'decks', 'cards', 'rules', 'legal'].includes(h) && h !== VIEW) { closeGame(); VIEW = h; render(); } else if (h.startsWith('table-') && DB && (!GAME || GAME.id !== h.slice(6))) { GAME_RETURN = 'play'; openGame(h.slice(6)); } });
 // hot reload: keep a Playtester game across a new version
 window.claude?.hot?.snapshot?.(() => GAME?.local ? { solo: GAME.store.docs, view: GAME.view } : { v: VIEW });
 
@@ -6459,7 +6655,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && GAME && UI
   try { applyView(); matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", applyView); } catch { }
   try { await loadData(); } catch (e) { $('#main').innerHTML = `<p class="loading err">Couldn’t load the card database: ${esc(e.message)}</p>`; return; }
   const ab = $('#artbtn'); if (ab) ab.textContent = UI.art ? 'Card art: on' : 'Card art: off';
-  const h = location.hash.slice(1); if (h.startsWith('join-')) UI.joinCode = h.slice(5).toUpperCase().replace(/[^A-Z0-9]/g, ''); VIEW = ['play', 'solo', 'decks', 'cards', 'rules'].includes(h) ? h : 'play'; render();
+  const h = location.hash.slice(1); if (h.startsWith('join-')) UI.joinCode = h.slice(5).toUpperCase().replace(/[^A-Z0-9]/g, ''); VIEW = ['play', 'solo', 'decks', 'cards', 'rules', 'legal'].includes(h) ? h : 'play'; render();
   await initPlatform(); await Decks.init(); watchLobbies();
   const restore = async data => {
     if (data?.solo) { const st = new LocalStore(); st.docs = data.solo; GAME_RETURN = 'solo'; await openGame('solo', st); if (data.view) GAME.view = data.view; return; }

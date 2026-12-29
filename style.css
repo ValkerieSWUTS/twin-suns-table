@@ -365,3 +365,12 @@ button.danger{border-color:var(--red,#d9534f);color:var(--red,#ff8a80)}button.da
 .zone.glow-zone.drop{border-style:dashed!important;background-color:rgba(61,220,132,.28)}
 .cd.drop{outline:3px dashed #3ddc84;outline-offset:2px}
 .cd.nodrop{outline:3px solid #ff3b30;outline-offset:2px;filter:grayscale(.6)}
+/* ===== Public lobby, disclaimer and footer (2026-12-29) ===== */
+.foot{margin-top:20px;padding:14px 4px;border-top:2px solid var(--line-soft);color:var(--mut);font-size:.85rem;display:grid;gap:8px}
+#modal .box a,.legal a{color:inherit;text-decoration:underline}
+.chk{display:flex!important;flex-direction:row!important;gap:10px;align-items:center;min-height:44px;font-size:1rem}.chk input{width:22px;height:22px;flex:none}
+.legal h2{margin-top:18px}.legal h3{margin-top:14px}.legal p,.legal li{max-width:75ch}
+.btn{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+.filebtn{border:1px solid var(--line);border-radius:8px;padding:6px 12px}
+#modal details>summary{cursor:pointer;padding:8px 0}
+.log .lhead{flex-wrap:wrap}
