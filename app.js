@@ -2206,10 +2206,10 @@ function applyFx2b(sid, e, t, srcName, src) {
         return costOf(A, d, i) - (e.alt && (d.tr || []).includes(e.alt.tr) ? e.alt.n : e.n) - 2 * exMax(A, i) <= readyPay(A).length; });
       if (!ids.length) { announce(`${srcName}: no ${e.dtp ? 'unit defeated this phase' : (e.w ? e.w + ' ' : '') + e.t} in ${seatName(A)}’s discard pile that you can afford`); break; }
       return openPick({ kind: 'dplay', s: A, own: A, ids, elig: ids, min: e.may ? 0 : 0, max: 1, e: { rest: e.rest, n: e.n, alt: e.alt, riders: e.riders }, srcName, src, title: `${srcName}: play a card from your discard pile ${e.n >= 99 ? 'for free' : `(${e.n} less)`}` }); }
-    case 'resready': { const A = e.srcCtl || sid; const ids = zoneList(A, 'hand'); if (!ids.length) { log(`${srcName}: no card in hand to resource`); break; } return openPick({ kind: 'resready', s: A, own: A, ids, min: 0, max: 1, may: true, e: { rest: e.rest }, srcName, src }); }
+    case 'resready': { const A = e.srcCtl || sid; const ids = zoneList(A, 'hand'); if (!ids.length) { log(`${srcName}: no card in hand to resource`); break; } return openPick({ kind: 'resready', s: A, own: A, ids, min: 0, max: 1, may: true, e: { rest: e.rest }, srcName, src, title: `${srcName}: choose a card from your hand to resource ready` }); }
     case 'defres1': { const A = e.srcCtl || sid; { const r0 = zoneList(A, 'resource'); if (!(isBot(A) && aiLevel()) && r0.length > e.n) { openPick({ kind: 'zpick', op: 'cf', cf: 'defres', s: A, own: A, ids: r0, elig: r0, min: e.n, max: e.n, e: { rest: e.rest, srcCtl: A }, srcName, src, title: `${srcName}: choose ${e.n > 1 ? e.n + ' resources' : 'a resource'} to defeat` }); return; } } const rs = zoneList(A, 'resource').sort((a, b) => (inst(b).ex ? 1 : 0) - (inst(a).ex ? 1 : 0)); for (const i of rs.slice(0, e.n)) { log(`${srcName}: ${seatName(A)} defeats a resource (${cname(i)})`); moveTo(i, 'discard'); } break; }
     case 'forceon': { const A = e.srcCtl || sid; const had = GAME.seats[A]?.force; sp(A, { force: true }); if (!had) try { phAdd('tok', A, { kind: 'force' }); } catch { } GAME.seats[A].force = true; log(`${srcName}: the Force is with ${seatName(A)} (Force token created)`); break; }
-    case 'resret': { const A = e.srcCtl || sid; const ids = zoneList(A, 'resource'); if (!ids.length) { log(`${srcName}: no resource to return`); e.rest = ''; break; } return openPick({ kind: 'resret', s: A, own: A, ids, elig: ids, min: 1, max: 1, e: { rest: e.rest }, srcName, src }); }
+    case 'resret': { const A = e.srcCtl || sid; const ids = zoneList(A, 'resource'); if (!ids.length) { log(`${srcName}: no resource to return`); e.rest = ''; break; } return openPick({ kind: 'resret', s: A, own: A, ids, elig: ids, min: 1, max: 1, e: { rest: e.rest }, srcName, src, title: `${srcName}: choose a resource to return to your hand` }); }
     case 'upg': case 'upgall': { if (!t || !inst(t)) break; const list = e.k === 'upg' ? [t] : upsOn(t).filter(u => upgOk(u, e, sid)).map(u => u.iid).reverse();
       for (const u of list) { const n = cname(u); if (e.how === 'return') { moveTo(u, 'hand'); log(`${srcName}: returns ${n} to its owner’s hand`); } else { defeat(u); log(`${srcName}: defeats ${n}`); } }
       if (!list.length) log(`${srcName}: no matching upgrade`); break; }
@@ -4300,11 +4300,10 @@ function cpickHTML() { const pk = GAME.meta.cpick; if (!pk) return ''; const min
   if (!UI.cps || UI.cpk !== pk.title + pk.ids.join()) { UI.cps = []; UI.cpk = pk.title + pk.ids.join(); }
   const sel = UI.cps, ok = pickValid(pk, sel), el = pk.elig || pk.ids;
   if (pk.kind === 'ty') return `<div class="detpop cpick"><div class="detbox" role="dialog" aria-label="${esc(pk.title)}"><h3>${esc(pk.title)}</h3><p>${esc(pk.note)}</p><div class="row"><button class="pri" data-act="cpkgo">Deal 1 more</button><button data-act="cpkno">Don’t add damage</button></div></div></div>`;
-  const verb = pk.kind === 'dplay' ? 'Play it' : pk.kind === 'resready' ? 'Resource it ready' : pk.kind === 'resret' ? 'Return to hand' : pk.kind === 'search' ? ({ draw: 'Draw', play: 'Play', playfree: 'Play for free', resource: 'Resource', discard: 'Discard', top: 'Put on top' }[pk.act] || 'Take') : pk.kind === 'disclose' ? 'Disclose' : pk.kind === 'recur' ? 'Return to hand' : 'Discard';
   const tiles = pk.ids.map(i => { const d = def(inst(i)); const on = sel.includes(i), can = el.includes(i); return `<div class="cpt ${on ? 'on' : ''} ${can ? 'can' : 'no'}">${tile(d).replace('data-act="showc"', `data-act="cpk" data-i="${esc(i)}"`)}</div>`; }).join('');
   const comb = pk.comb != null ? ` · combined cost ${sel.reduce((a, i) => a + (def(inst(i)).c || 0), 0)}/${pk.comb}` : '';
   return `<div class="detpop cpick"><div class="detbox" role="dialog" aria-label="${esc(pk.title)}"><h3>${esc(pk.title)}</h3>${pk.note ? `<p class="muted">${esc(pk.note)}</p>` : ''}<div class="cpts">${tiles}</div>
-    <div class="row"><button class="pri" data-act="cpkgo" ${ok ? '' : 'disabled'}>${verb}${sel.length ? ` ${sel.length} selected` : ''}${comb}</button>${(pk.min || 0) === 0 || pk.kind === 'disclose' ? `<button data-act="cpkno">${pk.kind === 'search' ? 'Take nothing' : 'Decline'}</button>` : ''}</div></div></div>`; }
+    <div class="row"><button class="pri" data-act="cpkgo" ${ok ? '' : 'disabled'}>Confirm${sel.length ? ` ${sel.length} selected` : ''}${comb}</button>${(pk.min || 0) === 0 || pk.kind === 'disclose' ? `<button data-act="cpkno">${pk.kind === 'search' ? 'Take nothing' : 'Decline'}</button>` : ''}</div></div></div>`; }
 // ---- "Choose an arena" ----
 function arenaEffect(e, z) { const t = e.then.replace(/\([^)]*\)/g, ' ').replace(/^you may /i, '').trim(); const e2 = readFx(t.replace(/ in that arena/gi, '')); if (e2) { e2.arena = z; if (!['dmg', 'exhaust', 'weak', 'buff', 'defeat', 'shield', 'exp', 'healunit', 'ready'].includes(e2.k)) return null; e2.each = true; } return e2; }
 function applyArena(sid, e, z, srcName, src) {
@@ -6314,7 +6313,7 @@ function trigHTML() {
     else if (e) btn = B('trig-apply', `Apply: ${esc(fxLabel(e))}${e.each ? ' (each)' : ''}`, 'class="pri sm"');
     const capt = e?.k === 'capture' ? capCaptor(e, tr.src, cx) : null;
     if (capt && UI.mode?.kind === 'trig') btn += `<span class="muted">Captor: ${esc(cname(capt))}${e.multi ? ` · picked ${(cx.picked || []).length}${e.multi.total ? ` (${(cx.picked || []).reduce((a, i) => a + Math.max(0, stats(i).rem), 0)}/${e.multi.total} HP)` : ''}` : ''}</span>`;
-    if (e?.multi && capt && UI.mode?.kind === 'trig') btn += B('trig-capdone', `Capture ${(cx.picked || []).length} selected`, (cx.picked || []).length ? 'class="pri sm"' : 'disabled');
+    if (e?.multi && capt && UI.mode?.kind === 'trig') btn += B('trig-capdone', `Confirm ${(cx.picked || []).length} selected`, (cx.picked || []).length ? 'class="pri sm"' : 'disabled');
     if (!['divasg', 'namepick', 'ask2', 'asknum', 'aspbuff', 'topbot2', 'indasg', 'lukeno', 'payorret', 'omayask', 'hammer', 'choicedmg2', 'decide2', 'pickopp', 'pickseat', 'topplay2'].includes(e?.k) && !(e?.k === 'choose' && (tr.done || []).length)) btn += B('trig-done', 'Done (I resolved it by hand)') + B('trig-skip', /^You may|^If /i.test(tr.body) || tr.lab === 'Ambush' ? 'Skip (decline)' : 'Skip');
   } else btn = `<span class="muted">Waiting for ${esc(seatName(tr.s))} to resolve this…</span>`;
   const og = me && !tr.late && isTrg(tr) ? trigGroup(tr) : [], pick = og.length > 1 && trigKinds(og) > 1, ac = activeSeat(), op = canResolve({ s: ac }) && !isBot(ac) && isTrg(tr) && !tr.late ? [...new Set(ps.filter(q => (q.lvl || 0) === (tr.lvl || 0)).map(q => q.s))].filter(s => s !== tr.s) : [];
@@ -6408,7 +6407,7 @@ function clickCard(iid, el) {
       if (e.k === 'capture') {
         if (!capCaptor(e, tr.src, md)) { md.captor = iid; md.picked = []; toast(`${cname(iid)} will capture. Now click what it captures.`); return schedule(); }
         e.captorIid = capCaptor(e, tr.src, md);
-        if (e.multi) { md.picked = [...(md.picked || []), iid]; if (md.picked.length < e.multi.max && fxTargets(e, tr.s, tr.src, md).length) { toast('Pick more, or press Capture'); return schedule(); } const pk = md.picked; UI.mode = null; act(() => { applyFx2(tr.s, e, pk, tr.n, tr.src); clearTrig(tr.id); }); return schedule(); }
+        if (e.multi) { md.picked = [...(md.picked || []), iid]; if (md.picked.length < e.multi.max && fxTargets(e, tr.s, tr.src, md).length) { toast('Pick more, or press Confirm'); return schedule(); } const pk = md.picked; UI.mode = null; act(() => { applyFx2(tr.s, e, pk, tr.n, tr.src); clearTrig(tr.id); }); return schedule(); }
       }
       UI.mode = null; act(() => { applyFx2(tr.s, e, iid, tr.n, tr.src); clearTrig(tr.id); }); return schedule();
     }
