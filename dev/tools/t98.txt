@@ -1,0 +1,11 @@
+const out=[]; const ok=(c,m,x)=>out.push((c?'ok ':'FAIL ')+m+(c?'':' '+JSON.stringify(x??null))); T.AIS.paused=true;
+const M=F('Battlefield Marine'); const ids=['s0-a','s0-b','s0-c']; for(const i of ids) PUT('s0',i,M,'hand');
+const kinds=[['discard'],['djcap'],['dplay'],['resready'],['resret'],['disclose'],['recur'],...['draw','play','playfree','resource','discard','top'].map(a=>['search',a])];
+for(const [kind,act] of kinds){ const n=kind+(act?'/'+act:''); T.mp({cpick:null}); await W(80); T.mp({cpick:{kind,act,s:'s0',own:'s0',ids,elig:ids,min:1,max:2,e:{as:[]},srcName:'Test',title:'Test '+n}}); await W(200);
+  const B=()=>document.querySelector('[data-act=cpkgo]')?.textContent.trim(); ok(B()==='Confirm',n+': starts as Confirm',B());
+  document.querySelector('[data-act=cpk][data-i="s0-a"]')?.click(); await W(120); ok(B()==='Confirm 1 selected',n+': one card',B());
+  document.querySelector('[data-act=cpk][data-i="s0-b"]')?.click(); await W(120); ok(B()==='Confirm 2 selected',n+': two cards',B()); }
+T.mp({cpick:null}); await W(80);
+RES('s0',2);
+for(const [k,re] of [['resready',/choose a card from your hand to resource ready$/],['resret',/return .*resource.* to your hand$/]]){ T.applyFx2('s0',{k},null,'Test','s0-a'); await W(250); const h=document.querySelector('.cpick h3')?.textContent; ok(re.test(h||''),k+': the pop-up says what the pick is for',h); T.mp({cpick:null}); await W(80); }
+return out.join('\n');
