@@ -1,0 +1,25 @@
+const out=[]; const ok=(c,m,x)=>out.push((c?'ok ':'FAIL ')+m+(c?'':' '+JSON.stringify(x??null))); const X=i=>T.inst(i); T.AIS.paused=true; T.hold=false;
+const DJ=F('DJ','Need a Lift?'), SW=F('Swoop Racer'), M=F('Battlefield Marine'), JJ=F('Jar Jar Binks','Foolish Gungan'), DV=F('Discerning Veteran'), SV=F('Cloaked StarViper'), HS=F('Han Solo','It\'ll Work'), CB=F('Cantina Bouncer'), RR=F('Red Squadron X-Wing');
+const base=s=>Object.keys(T.GAME.seats[s].cards).find(i=>X(i).z==='base'), L=Object.keys(T.GAME.seats.s0.cards).find(i=>X(i).z==='leader');
+const P=()=>T.GAME.meta.cpick, PD=(p,s)=>T.pickDone(p,s), used=()=>Object.values(T.GAME.seats.s0.cards).filter(x=>x.z==='resource'&&x.ex).length;
+const clr=async n=>{ CLR(); T.mp({cpick:null,cpq:[],djw:null,ph:null,round:3}); T.sp('s0',{cards:{[L]:{c:DJ.id,z:'leader',side:'L',ex:false,d:0,k:T.nk()}},credits:0}); T.UI.mode=null; RES('s0',n??10); PUT('s0','s0-q',SW,'ground'); await W(60); };
+const use=async()=>{ T.useAction(L,0,'s0'); await W(400); };
+const ART=await (await fetch('art.json')).json(); ok(!C.some(c=>c.t==='Leader'&&!ART.m[c.id+'b']),'every leader has a picture of its unit side',C.filter(c=>c.t==='Leader'&&!ART.m[c.id+'b']).map(c=>c.n));
+// normal play, and what a captured unit's own When Played does
+await clr(); PUT('s0','s0-c',SV,'hand'); await use(); let p=P(); ok(p?.op==='djcap2'&&p.ids.includes('s0-c'),'asks which unit to play',p); PD(p,['s0-c']); await W(600);
+ok(X('s0-c').z==='captured'&&X('s0-c').at==='s0-q','the chosen unit captures it',X('s0-c')); ok(!(X('s0-c').sh>0),'no Shield on a captured unit',X('s0-c')); ok(used()===T.costOf('s0',SV)-1,'it costs 1 less',[used(),T.costOf('s0',SV)]); ok(X(L).ex===true,'DJ is exhausted'); ok(T.GAME.meta.plays?.s?.s0===1,'counts as a card played',T.GAME.meta.plays);
+T.defeat('s0-q'); await W(300); ok(X('s0-c').z==='space'&&X('s0-c').ex&&!(X('s0-c').sh>0),'rescued exhausted and clean',X('s0-c'));
+// deployed DJ: rescued friendly units are ready, enemy ones aren't
+await clr(); T.sp('s0',{cards:{[L]:{z:'ground',side:'U',k:T.nk()}}}); PUT('s0','s0-c',M,'captured',{at:'s0-q'}); PUT('s1','s1-c',M,'captured',{at:'s0-q'}); T.defeat('s0-q'); await W(300); ok(X('s0-c').z==='ground'&&!X('s0-c').ex,'friendly rescued unit enters ready',X('s0-c')); ok(X('s1-c').z==='ground'&&X('s1-c').ex,'enemy rescued unit enters exhausted',X('s1-c'));
+ok(!T.actionsOf(L).length,'the Action isn’t on the unit side',T.actionsOf(L)); ok(T.stats(L).p===4&&T.stats(L).rem===6,'4/6');
+// a capture ability can't work from under another card
+await clr(); PUT('s0','s0-c',DV,'hand'); PUT('s1','s1-a',M,'ground'); PUT('s1','s1-b',M,'ground'); await use(); PD(P(),['s0-c']); await W(700); ok(X('s0-c').z==='captured'&&!TR().length&&!P()&&X('s1-a').z==='ground','Discerning Veteran captures nothing',[X('s0-c'),TR()]);
+// but the part about other cards does
+await clr(); PUT('s0','s0-c',CB,'hand'); PUT('s1','s1-a',M,'ground'); await use(); PD(P(),['s0-c']); await W(700); ok(X('s0-c').z==='captured'&&TR().length===1,'Cantina Bouncer still asks',TR());
+if(HS){ await clr(); PUT('s0','s0-c',HS,'hand'); await use(); PD(P(),['s0-c']); await W(900); ok(X('s0-c').z==='captured'&&!(X('s0-c').d>0)&&(TR().length===1||X('s0-q').adv===3),'Han Solo: no damage to himself, the Advantage tokens still go out',[X('s0-c'),TR(),X('s0-q')]); }
+await clr(); PUT('s0','s0-c',RR,'hand'); DECK('s0',[M,M]); await use(); PD(P(),['s0-c']); await W(700); ok(X('s0-dk0').z==='deck'&&!TR().length,'Red Squadron X-Wing: no damage to itself, so no card',[X('s0-dk0'),TR()]);
+// unique rule comes first
+for(const pick of ['s0-c','s0-o']){ await clr(); PUT('s0','s0-o',JJ,'ground'); PUT('s0','s0-c',JJ,'hand'); await use(); if(TR().length){ T.applyFx2('s0',T.readFx(DJ.tx.replace(/^Action[^:]*:\s*/,'')),'s0-q','DJ',L); T.mp({trig:null}); await W(100); } p=P(); ok(p?.op==='djcap2','asks for the unit',p); if(!p) continue; PD(p,['s0-c']); await W(300); p=P(); ok((p?.ids||[]).length===2&&X('s0-c').z==='ground','asks which copy to defeat before the capture',p); if(!p) continue; PD(p,[pick]); await W(600); const o=pick==='s0-c'?'s0-o':'s0-c'; ok(X(pick).z==='discard'&&X(o).z===(o==='s0-c'?'captured':'ground'),'copy defeated: '+pick,[X(pick).z,X(o).z]); ok(!T.GAME.meta.djw,'nothing left waiting'); }
+// price limits
+await clr(M.c-2+T.costOf('s0',M)-M.c); PUT('s0','s0-c',M,'hand'); await use(); ok(!P()&&X('s0-c').z==='hand','a unit you can’t pay isn’t offered',P());
+return out.join('\n');
