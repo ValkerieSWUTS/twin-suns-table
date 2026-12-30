@@ -1051,7 +1051,7 @@ function takeCounter(sid, k) {
   const c = GAME.meta.cnt || {}; if (c[k]) return;
   const patch = { cnt: { [k]: sid } }; if (k === 'initiative') patch.init = sid; mp(patch); if (k === 'initiative') evSoon({ t: 'init', who: sid }); if (k === 'initiative') { const pm = GAME.meta.premon; later(sweepSoon); if (pm && pm.s === sid && pm.k === phaseKey()) { mp({ premon: null }); for (const o of allCards()) if (['ground', 'space'].includes(o.x.z) && !o.x.ex) setCard(o.iid, { ex: true }); announce(`${pm.sn}: ${seatName(sid)} takes the initiative, so all units are exhausted`); } } sp(sid, { passed: true }); GAME.seats[sid].passed = true;
   if (k === 'blast') { for (const o of live()) if (o !== sid) { const b = baseOf(o); if (b) damage(b, 1); } log(`${seatName(sid)} takes Blast: 1 damage to each opponent’s base`); }
-  else if (k === 'plan') { const got = draw(sid, 1); log(`${seatName(sid)} takes Plan: draws 1, then puts 1 on the bottom`); planModal(sid, got[0]); }
+  else if (k === 'plan') { const got = draw(sid, 1); log(`${seatName(sid)} takes Plan: draws 1, then puts 1 on the bottom`); if (zoneList(sid, 'hand').length) sp(sid, { planb: got[0] || 'none' }); }
   else log(`${seatName(sid)} takes the Initiative`);
   const nx = nextActive(sid); mp({ acted: null }); if (!nx) endPhase(); else mp({ active: nx });
 }
@@ -6094,7 +6094,7 @@ function renderTable() {
   const keepSide = side && UI.keepSide;
   m.innerHTML = `<div class="table"><div class="tmain">
   ${v && GAME.seats[v] && !GAME.seats[v].elim ? '' : bannersHTML()}<div class="opps">${opps.filter(s => GAME.seats[s]).map(s => boardHTML(s)).join('')}</div>${centerHTML()}${v && GAME.seats[v] ? boardHTML(v, true) : ''}</div>
-  <aside class="side">${voiceHTML()}${logHTML()}</aside></div>${cpickHTML()}${detPopHTML()}`;
+  <aside class="side">${voiceHTML()}${logHTML()}</aside></div>${planHTML() || cpickHTML()}${detPopHTML()}`;
   const ch = $('#chat'); if (ch) ch.value = chatVal; window.scrollTo(0, scroll);
 }
 // What kind of event a log line is: an icon plus a word, so colour is never the only signal.
@@ -6210,10 +6210,15 @@ function deckModal(sid) {
   modal(`<h3>Deck (${(GAME.seats[sid].deck || []).length})</h3><div class="row"><button class="pri" data-act="m-draw" data-s="${sid}">Draw 1</button><button data-act="m-drawn" data-s="${sid}">Draw…</button><input id="nn" type="number" min="1" max="20" value="2" style="width:70px"><button data-act="m-look" data-s="${sid}">Look at top N</button><button data-act="m-search" data-s="${sid}">Search deck</button><button data-act="m-shuffle" data-s="${sid}">Shuffle</button><button data-act="m-mill" data-s="${sid}">Discard top card</button><button data-act="m-restop" data-s="${sid}">Resource top card</button></div>`);
 }
 const PILE_ACTS = [['hand', 'Hand'], ['ground', 'Ground'], ['space', 'Space'], ['resource', 'Resource'], ['discard', 'Discard'], ['top', 'Top'], ['bottom', 'Bottom']];
-function planModal(sid, drawn) {
-  if (!mine(sid)) return;
-  setTimeout(() => listModal('Plan: put 1 card from your hand on the bottom of your deck', sid, zoneList(sid, 'hand'), [['planbot', 'Put on bottom']], drawn ? `You drew ${cname(drawn)}.` : ''), 60);
-}
+// Plan: the seat's planb stays set until a hand card is on the bottom, so the pop-up can't be closed and comes back after a refresh
+function planSeat() { return !GAME || GAME.meta.status !== 'playing' ? null : order().filter(s => { const st = GAME.seats[s]; return st?.planb && !st.elim && !isBot(s) && mine(s) && zoneList(s, 'hand').length; }).sort((a, b) => (b === GAME.view) - (a === GAME.view))[0] || null; }
+function planHTML() {
+  const sid = planSeat(); if (!sid) return ''; const ids = zoneList(sid, 'hand'), dr = GAME.seats[sid].planb, sel = ids.includes(UI.plsel) ? UI.plsel : null;
+  const title = `Plan: put 1 card from ${sid === GAME.view ? 'your' : esc(seatName(sid)) + '’s'} hand on the bottom of ${sid === GAME.view ? 'your' : 'their'} deck`;
+  const tiles = ids.map(i => `<div class="cpt can ${i === sel ? 'on' : ''}">${tile(def(inst(i))).replace('data-act="showc"', `data-act="planpk" data-i="${esc(i)}"`)}</div>`).join('');
+  return `<div class="detpop cpick planpop"><div class="detbox" role="dialog" aria-label="${title}"><h3>${title}</h3><p class="muted">${ids.includes(dr) ? `You drew ${esc(cname(dr))}. ` : ''}Choose a card, then confirm.</p><div class="cpts">${tiles}</div>
+    <div class="row"><button class="pri" data-act="plango" ${sel ? '' : 'disabled'}>Confirm${sel ? ' 1 selected' : ''}</button></div></div></div>`; }
+function planDone(sid, iid) { if (!GAME.seats[sid]?.planb || inst(iid)?.z !== 'hand' || iid.split('-')[0] !== sid) return; sp(sid, { planb: null }); moveTo(iid, 'deck', { bottom: true }); log(`${seatName(sid)} puts a card on the bottom of their deck`); }
 function tokenModal() {
   const v = GAME.view; if (!v) return;
   modal(`<h3>Tokens and counters for ${esc(seatName(v))}</h3><div class="row"><label>How many<input id="tn" type="number" min="1" max="10" value="1" style="width:80px"></label><label class="row" style="display:flex"><input id="tex" type="checkbox" checked> enters exhausted</label></div>
@@ -6584,7 +6589,8 @@ async function handle(a, el, e) {
     case 'm-shuffle': act(() => { sp(el.dataset.s, { deck: shuffle([...(GAME.seats[el.dataset.s].deck || [])]) }); log(`${seatName(el.dataset.s)} shuffles their deck`); }); return mclose();
     case 'm-mill': { const sid = el.dataset.s, t = (GAME.seats[sid].deck || [])[0]; if (t) act(() => { moveTo(t, 'discard'); log(`${seatName(sid)} discards ${cname(t)} from the top of their deck`); }); return mclose(); }
     case 'm-restop': { { const why = resBlock(el.dataset.s, 'deck'); if (why) { toast(why); return mclose(); } } const sid = el.dataset.s, t = (GAME.seats[sid].deck || [])[0]; if (t) act(() => { moveTo(t, 'resource'); log(`${seatName(sid)} resources the top card of their deck`); }); return mclose(); }
-    case 'm-planbot': act(() => { moveTo(el.dataset.i, 'deck', { bottom: true }); log(`${seatName(el.dataset.i.split('-')[0])} puts a card on the bottom of their deck`); }); return mclose();
+    case 'planpk': UI.plsel = UI.plsel === el.dataset.i ? null : el.dataset.i; return schedule();
+    case 'plango': { const sid = planSeat(), i = UI.plsel; if (!sid || !i || !zoneList(sid, 'hand').includes(i)) return; UI.plsel = null; return act(() => planDone(sid, i)); }
     case 'm-hand': case 'm-ground': case 'm-space': case 'm-resource': case 'm-discard': case 'm-top': case 'm-bottom': case 'm-exh': {
       const i = el.dataset.i, z = a.slice(2), n = cname(i), sid = i.split('-')[0], from = inst(i).z;
       { const why = arenaBlock(i, z); if (why) return toast(why); }
@@ -6696,7 +6702,9 @@ function autoEndCheck() {
   if (AE.sig !== sig) { AE.sig = sig; AE.n = 0; }
   if (++AE.n >= 3) { AE.n = 0; act(() => endTurn(s)); toast('Action done, so your turn passes to the next player'); }
 }
-setInterval(() => { try { autoEndCheck(); } catch (e) { } }, 450);
+// a hand emptied by someone else leaves nothing to put back, so a later draw must not bring the Plan pop-up up again
+function planSweep() { if (GAME?.meta?.status === 'playing') for (const s of order()) if (GAME.seats[s]?.planb && mine(s) && !zoneList(s, 'hand').length) sp(s, { planb: null }); }
+setInterval(() => { try { planSweep(); autoEndCheck(); } catch (e) { } }, 450);
 if (!document.getElementById('hmenu')) { const d = document.createElement('div'); d.id = 'hmenu'; d.hidden = true; d.setAttribute('role', 'menu'); document.body.appendChild(d); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && GAME && UI.sel && !UI.mode) { UI.sel = null; schedule(); } });
 (async function boot() {

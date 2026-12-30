@@ -1,0 +1,31 @@
+const out=[]; const ok=(c,n,x)=>out.push((c?'ok   ':'FAIL ')+n+(c||x===undefined?'':' '+JSON.stringify(x)));
+T.AIS.paused=true; const G=T.GAME, S=()=>G.seats.s0, POP=()=>document.querySelector('.planpop'), GO=()=>document.querySelector('[data-act=plango]');
+const hand=()=>Object.entries(S().cards).filter(([,x])=>x.z==='hand').map(([i])=>i);
+const us=C.filter(c=>c.t==='Unit'&&!c.tx);
+const start=async()=>{ CLR(); T.mp({cnt:{initiative:null,blast:null,plan:null},active:'s0',phase:'action',status:'playing'}); T.sp('s0',{passed:false,planb:null}); for(const s in G.seats) T.sp(s,{passed:false}); await W(150); };
+await start(); DECK('s0',us.slice(0,4)); PUT('s0','s0-a',us[5],'hand'); PUT('s0','s0-b',us[6],'hand'); await W(200);
+document.querySelector('[data-act=counter][data-k=plan]').click(); await W(400);
+ok(!!POP(),'taking Plan opens the pop-up'); ok(hand().length===3&&S().deck.length===3,'drew 1 first',[hand().length,S().deck.length]);
+ok(POP().querySelectorAll('.cpt').length===3,'shows every hand card, the drawn one included');
+ok(!POP().querySelector('[data-act=mclose],[data-act=detclose],[data-act=cpkno]')&&document.querySelector('#modal').hidden,'no Close button');
+ok(GO().disabled,'Confirm is off until a card is picked'); GO().click(); await W(150); ok(!!POP(),'and does nothing');
+document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await W(200); ok(!!POP(),'Escape does not close it');
+POP().click(); await W(200); ok(!!POP(),'a click beside it does not close it');
+const tap=async i=>{ document.querySelector(`[data-act=planpk][data-i="${i}"]`).click(); await W(200); };
+await tap('s0-a'); ok(!GO().disabled&&GO().textContent==='Confirm 1 selected','a pick turns Confirm on',GO().textContent);
+await tap('s0-a'); ok(GO().disabled,'the same card again takes the pick back');
+await tap('s0-a'); await tap('s0-b'); ok(document.querySelectorAll('.planpop .cpt.on').length===1,'only one card can be picked');
+ok(S().deck.length===3,'nothing moves before Confirm');
+GO().click(); await W(300); ok(!POP(),'Confirm closes it'); ok(S().deck.at(-1)==='s0-b'&&S().cards['s0-b'].z==='deck'&&S().deck.length===4,'the picked card is on the bottom',S().deck);
+ok(hand().length===2&&hand().includes('s0-a'),'the others stay in hand',hand());
+// Plan as the last action of the phase
+await start(); DECK('s0',us.slice(0,6)); PUT('s0','s0-a',us[5],'hand'); for(const s in G.seats) if(s!=='s0') T.sp(s,{passed:true}); await W(150);
+document.querySelector('[data-act=counter][data-k=plan]').click(); await W(500); ok(G.meta.phase==='regroup'&&!!POP(),'stays open when Plan ends the action phase',G.meta.phase);
+await tap('s0-a'); GO().click(); await W(300); ok(!POP()&&S().deck.at(-1)==='s0-a','and still works there');
+// the hand is emptied by something else
+await start(); T.sp('s0',{planb:'none'}); PUT('s0','s0-a',us[5],'hand'); await W(200); ok(!!POP(),'open with 1 card'); T.sp('s0',{cards:{'s0-a':{z:'discard'}}}); await W(700); ok(!POP(),'an empty hand has nothing to pick'); PUT('s0','s0-b',us[6],'hand'); await W(300); ok(!POP(),'a later draw does not reopen it');
+// empty deck
+await start(); PUT('s0','s0-a',us[5],'hand'); await W(150); document.querySelector('[data-act=counter][data-k=plan]').click(); await W(400); ok(!!POP(),'an empty deck still asks for a card'); await tap('s0-a'); GO().click(); await W(300); ok(!POP()&&S().deck.length===1,'and takes it');
+// bot
+await start(); DECK('s1',us.slice(0,3)); PUT('s1','s1-a',us[5],'hand'); T.sp('s1',{planb:'none'}); await W(300); ok(!POP(),'a bot never shows it');
+return out.join('\n');
